@@ -45,16 +45,24 @@ export default function Home() {
           </a>
         </div>
 
-        <a
-          href="#get-started"
-          className="rounded-full bg-[#078879] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#066e62]"
-        >
-          Get started <span aria-hidden="true">→</span>
-        </a>
+        <div className="flex items-center gap-3">
+          <a
+            href="/login"
+            className="hidden rounded-full px-4 py-3 text-sm font-semibold text-[#315b55] transition hover:bg-[#e8f5ef] sm:inline-flex"
+          >
+            Log in
+          </a>
+          <a
+            href="/signup"
+            className="rounded-full bg-[#078879] px-5 py-3 text-sm font-semibold text-white shadow-md shadow-[#078879]/15 transition duration-200 hover:-translate-y-0.5 hover:bg-[#066e62] hover:shadow-lg"
+          >
+            Sign up <span aria-hidden="true">→</span>
+          </a>
+        </div>
       </nav>
 
       <section className="relative mx-auto grid max-w-7xl items-center gap-12 px-6 pb-20 pt-12 md:pt-20 lg:grid-cols-2 lg:px-10 lg:pb-28">
-        <div className="relative z-10">
+        <div className="relative z-10 animate-[fadeIn_.7s_ease-out_both]">
           <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#cce8df] bg-white px-4 py-2 text-sm font-medium text-[#087f70]">
             <span className="h-2 w-2 rounded-full bg-[#079982]" />
             A more thoughtful way to travel
@@ -101,7 +109,7 @@ export default function Home() {
 
         <div className="relative mx-auto w-full max-w-lg">
           <div className="absolute inset-5 rounded-[3rem] bg-[#ccebe2] blur-2xl" />
-          <div className="relative overflow-hidden rounded-[2.5rem] border border-white bg-[#d9f0e9] p-5 shadow-2xl shadow-[#164f44]/10 sm:p-8">
+          <div className="relative overflow-hidden rounded-[2.5rem] border border-white/80 bg-[#d9f0e9] p-5 shadow-2xl shadow-[#164f44]/10 transition duration-300 hover:shadow-[#164f44]/15 sm:p-8">
             <div className="absolute -right-12 -top-12 h-48 w-48 rounded-full border-[28px] border-white/30" />
             <div className="absolute -bottom-16 -left-12 h-56 w-56 rounded-full bg-[#bce4d8]" />
 
@@ -205,9 +213,9 @@ export default function Home() {
             {features.map((feature) => (
               <article
                 key={feature.title}
-                className="rounded-3xl border border-[#e2eee8] bg-[#fbfdfc] p-7 transition hover:-translate-y-1 hover:shadow-xl hover:shadow-[#164f44]/5"
+                className="group rounded-3xl border border-[#e2eee8] bg-[#fbfdfc] p-7 transition duration-300 hover:-translate-y-1.5 hover:border-[#b8ddd0] hover:shadow-xl hover:shadow-[#164f44]/8"
               >
-                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e0f4ed] text-2xl">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e0f4ed] text-2xl transition duration-300 group-hover:scale-105 group-hover:bg-[#d2eee3]">
                   {feature.icon}
                 </div>
                 <h3 className="mt-5 text-xl font-bold">{feature.title}</h3>

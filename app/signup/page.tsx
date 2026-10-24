@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState } from "react";
@@ -23,20 +22,18 @@ export default function SignupPage() {
 
     try {
       const supabase = createClient();
-
-      const { data, error: signupError } =
-        await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            emailRedirectTo: `${window.location.origin}/auth/callback`,
-            data: {
-              full_name: fullName.trim(),
-              phone: phone.trim(),
-              role,
-            },
+      const { data, error: signupError } = await supabase.auth.signUp({
+        email: email.trim(),
+        password,
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/login`,
+          data: {
+            full_name: fullName.trim(),
+            phone: phone.trim(),
+            role,
           },
-        });
+        },
+      });
 
       if (signupError) {
         setError(signupError.message);
@@ -46,145 +43,104 @@ export default function SignupPage() {
       if (data.session) {
         setSuccess("Your account has been created successfully. You can now log in.");
       } else {
-        setSuccess(
-          "Your account request was successful. Please check your email and confirm your email address before logging in."
-        );
+        setSuccess("Your account request was successful. Please check your email and confirm your email address before logging in.");
       }
     } catch {
-      setError(
-        "Something went wrong while creating your account. Please try again."
-      );
+      setError("Something went wrong while creating your account. Please try again.");
     } finally {
       setLoading(false);
     }
   }
 
   const inputClass =
-    "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-slate-900 placeholder:text-slate-400 outline-none focus:border-indigo-500";
+    "mt-2 w-full rounded-xl border border-[#d7e6df] bg-white px-4 py-3 text-[#183b38] placeholder:text-[#91a7a0] outline-none transition focus:border-[#078879] focus:ring-4 focus:ring-[#078879]/10";
 
   return (
-    <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10">
-      <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg">
-        <Link href="/" className="text-sm text-slate-500 hover:text-slate-900">
-          ← Back to TrustGO
-        </Link>
+    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f7fbf9] px-4 py-8 text-[#183b38]">
+      <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-[#d9f0e9] blur-3xl" />
+      <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 -right-20 h-80 w-80 rounded-full bg-[#e0f2eb] blur-3xl" />
 
-        <h1 className="mt-6 text-3xl font-bold text-slate-900">
-          Create your account
-        </h1>
-
-        <p className="mt-2 text-sm text-slate-600">
-          Join TrustGO for safer journeys.
-        </p>
-
-        <form onSubmit={handleSignup} className="mt-8 space-y-4">
-          <div>
-            <label htmlFor="fullName" className="mb-1 block text-sm font-medium text-slate-700">
-              Full name
-            </label>
-            <input
-              id="fullName"
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              required
-              autoComplete="name"
-              className={inputClass}
-            />
+      <div className="relative grid w-full max-w-6xl overflow-hidden rounded-[2rem] border border-white bg-white shadow-2xl shadow-[#164f44]/10 lg:grid-cols-[0.85fr_1fr]">
+        <aside className="relative hidden overflow-hidden bg-[#e0f2eb] p-10 lg:flex lg:flex-col lg:justify-between">
+          <div aria-hidden="true" className="absolute -right-16 -top-16 h-64 w-64 rounded-full border-[36px] border-white/40" />
+          <div aria-hidden="true" className="absolute -bottom-20 -left-12 h-72 w-72 rounded-full bg-[#bce4d8]" />
+          <div className="relative">
+            <Link href="/" className="inline-flex items-center gap-3">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#078879] text-2xl text-white shadow-lg shadow-[#078879]/20">↗</span>
+              <span className="text-2xl font-extrabold tracking-tight">Trust<span className="text-[#078879]">GO</span></span>
+            </Link>
+            <p className="mt-12 text-sm font-bold uppercase tracking-[0.2em] text-[#078879]">The journey starts here</p>
+            <h2 className="mt-4 max-w-sm text-4xl font-extrabold leading-tight">Make room for journeys that feel <span className="text-[#078879]">more confident.</span></h2>
+            <p className="mt-5 max-w-sm leading-7 text-[#607a75]">Join a women-focused ride-hailing experience built around verification, choice, and thoughtful design.</p>
           </div>
 
-          <div>
-            <label htmlFor="email" className="mb-1 block text-sm font-medium text-slate-700">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              autoComplete="email"
-              className={inputClass}
-            />
+          <div className="relative mt-10 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xl shadow-[#164f44]/5 backdrop-blur">
+            <div className="flex items-center gap-4">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#d9f0e9] text-3xl">🚘</div>
+              <div>
+                <p className="font-bold">Your journey, your way</p>
+                <p className="mt-1 text-sm leading-6 text-[#718c85]">Start with the details that help make your ride experience yours.</p>
+              </div>
+            </div>
+            <div className="mt-5 flex flex-wrap gap-2 text-xs font-semibold text-[#52716c]">
+              <span className="rounded-full bg-[#f2f9f6] px-3 py-2">Driver verification</span>
+              <span className="rounded-full bg-[#f2f9f6] px-3 py-2">Ride updates</span>
+              <span className="rounded-full bg-[#f2f9f6] px-3 py-2">Informed choices</span>
+            </div>
           </div>
+        </aside>
 
-          <div>
-            <label htmlFor="phone" className="mb-1 block text-sm font-medium text-slate-700">
-              Phone number
-            </label>
-            <input
-              id="phone"
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              required
-              autoComplete="tel"
-              placeholder="+92..."
-              className={inputClass}
-            />
-          </div>
-
-          <div>
-            <label htmlFor="role" className="mb-1 block text-sm font-medium text-slate-700">
-              I want to join as
-            </label>
-            <select
-              id="role"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className={inputClass}
-            >
-              <option value="passenger">Passenger</option>
-              <option value="driver">Driver</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="password" className="mb-1 block text-sm font-medium text-slate-700">
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              required
-              minLength={8}
-              autoComplete="new-password"
-              className={inputClass}
-            />
-            <p className="mt-1 text-xs text-slate-500">
-              Use at least 8 characters.
-            </p>
-          </div>
-
-          {error && (
-            <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">
-              {error}
-            </p>
-          )}
-
-          {success && (
-            <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-800">
-              {success}
-            </p>
-          )}
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full rounded-lg bg-indigo-600 px-4 py-3 font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-          >
-            {loading ? "Creating account..." : "Create account"}
-          </button>
-        </form>
-
-        <p className="mt-6 text-center text-sm text-slate-600">
-          Already have an account?{" "}
-          <Link href="/login" className="font-semibold text-indigo-600 hover:underline">
-            Log in
+        <section className="p-6 sm:p-10 lg:p-12">
+          <Link href="/" className="inline-flex items-center gap-2 rounded-full text-sm font-semibold text-[#52716c] transition hover:text-[#078879]">
+            <span aria-hidden="true">←</span> Back to TrustGO
           </Link>
-        </p>
+
+          <h1 className="mt-8 text-3xl font-extrabold tracking-tight sm:text-4xl">Create your account</h1>
+          <p className="mt-3 leading-7 text-[#607a75]">A few details to get your TrustGO journey started.</p>
+
+          <form onSubmit={handleSignup} className="mt-7 space-y-4">
+            <div>
+              <label htmlFor="fullName" className="text-sm font-semibold text-[#315b55]">Full name</label>
+              <input id="fullName" type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} required autoComplete="name" placeholder="Enter your full name" className={inputClass} />
+            </div>
+
+            <div>
+              <label htmlFor="email" className="text-sm font-semibold text-[#315b55]">Email address</label>
+              <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="you@example.com" className={inputClass} />
+            </div>
+
+            <div>
+              <label htmlFor="phone" className="text-sm font-semibold text-[#315b55]">Phone number</label>
+              <input id="phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required autoComplete="tel" placeholder="+92..." className={inputClass} />
+            </div>
+
+            <div>
+              <label htmlFor="role" className="text-sm font-semibold text-[#315b55]">I want to join as</label>
+              <select id="role" value={role} onChange={(e) => setRole(e.target.value)} className={inputClass}>
+                <option value="passenger">Passenger</option>
+                <option value="driver">Driver</option>
+              </select>
+              <p className="mt-2 text-xs leading-5 text-[#829892]">Drivers will need to complete the required verification before accepting rides.</p>
+            </div>
+
+            <div>
+              <label htmlFor="password" className="text-sm font-semibold text-[#315b55]">Password</label>
+              <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="Create a password" className={inputClass} />
+              <p className="mt-2 text-xs text-[#829892]">Use at least 8 characters.</p>
+            </div>
+
+            {error && <p role="alert" className="rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+            {success && <p role="status" className="rounded-xl border border-[#cce8df] bg-[#f0faf5] p-3 text-sm leading-6 text-[#176b5e]">{success}</p>}
+
+            <button type="submit" disabled={loading} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#078879] px-5 py-3.5 font-bold text-white shadow-lg shadow-[#078879]/20 transition duration-200 hover:-translate-y-0.5 hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-60">
+              {loading ? "Creating your account..." : "Create account"} {!loading && <span aria-hidden="true">→</span>}
+            </button>
+          </form>
+
+          <p className="mt-6 text-center text-sm text-[#607a75]">Already have an account?{" "}
+            <Link href="/login" className="font-bold text-[#078879] hover:underline">Log in</Link>
+          </p>
+        </section>
       </div>
     </main>
   );
