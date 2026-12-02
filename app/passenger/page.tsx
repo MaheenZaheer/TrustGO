@@ -1,241 +1,1631 @@
-
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
+import {
+  estimateFallbackDurationMinutes,
+  formatRelativeTime,
+  haversineDistanceKm,
+  type GeoPoint,
+} from "@/lib/geo";
+import {
+  calculateFareBreakdown,
+  DEFAULT_RIDE_CATEGORIES,
+  findRideCategory,
+  mergeFareConfigRows,
+  PAYMENT_METHOD_LABELS,
+  type FareConfigRow,
+  type PaymentMethod,
+  type RideCategoryConfig,
+} from "@/lib/pricing";
+import {
+  formatCurrencyPkr,
+  getStatusBadgeClasses,
+  getStatusLabel,
+  isActiveRideStatus,
+  type AssignedDriverDetails,
+  type MapLocation,
+  type NearbyDriver,
+  type RideRecord,
+} from "@/lib/rides";
 
 const PassengerMap = dynamic(() => import("./PassengerMap"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-full min-h-[360px] items-center justify-center bg-[#e0f2eb] text-[#52716c]">
-      Loading Lahore map...
+    <div className="flex h-[420px] items-center justify-center rounded-2xl bg-[#e0f2eb] text-sm font-medium text-[#52716c]">
+      Loading interactive Lahore map...
     </div>
   ),
 });
 
-const destinations = [
-  "UET Lahore",
-  "Mall Road",
-  "Packages Mall",
-  "Lahore Airport",
-  "Johar Town",
-];
+const DEFAULT_LAHORE_PICKUP: MapLocation = {
+  name: "UET Lahore",
+  lat: 31.577,
+  lng: 74.357,
+};
 
-const rides = [
-  { name: "Standard", time: "4 min", fare: 300, icon: "🚘" },
-  { name: "Women Driver", time: "6 min", fare: 380, icon: "👩" },
-  { name: "Comfort", time: "7 min", fare: 450, icon: "🚙" },
-  { name: "SUV", time: "10 min", fare: 650, icon: "🚗" },
-];
+const RADIUS_OPTIONS_KM = [3, 5, 10] as const;
+const DRIVER_STALE_MINUTES = 15;
+
+type GeoResult = {
+  place_id: number;
+  lat: string;
+  lon: string;
+  display_name: string;
+};
 
 export default function PassengerPage() {
-  const [destination, setDestination] = useState("");
-  const [rideType, setRideType] = useState("Standard");
+  const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
+
+  const [userId, setUserId] = useState("");
+  const [userEmail, setUserEmail] = useState("");
+
+  // Passenger GPS & map locations
+  const [currentLocation, setCurrentLocation] = useState<GeoPoint | null>(null);
+  const [locationLoading, setLocationLoading] = useState(true);
+  const [locationError, setLocationError] = useState("");
+  const pickupInitializedFromGps = useRef(false);
+
+  const [pickup, setPickup] = useState<MapLocation>(DEFAULT_LAHORE_PICKUP);
+  const [destination, setDestination] = useState<MapLocation | null>(null);
+  const [pickupQuery, setPickupQuery] = useState(DEFAULT_LAHORE_PICKUP.name);
+  const [destinationQuery, setDestinationQuery] = useState("");
+  const [pickupSuggestions, setPickupSuggestions] = useState<GeoResult[]>([]);
+  const [destinationSuggestions, setDestinationSuggestions] = useState<
+    GeoResult[]
+  >([]);
+  const [mapSelectionMode, setMapSelectionMode] = useState<
+    "none" | "pickup" | "destination"
+  >("none");
+
+  // Nearby drivers state
+  const [searchRadiusKm, setSearchRadiusKm] = useState<number>(5);
+  const [nearbyDrivers, setNearbyDrivers] = useState<NearbyDriver[]>([]);
+  const [driversLoading, setDriversLoading] = useState(false);
+  const [driversError, setDriversError] = useState("");
+
+  // Route & pricing state
+  const [categories, setCategories] = useState<RideCategoryConfig[]>(
+    DEFAULT_RIDE_CATEGORIES
+  );
+  const [selectedCategoryName, setSelectedCategoryName] =
+    useState<string>("Standard");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+
+  const [routeCoordinates, setRouteCoordinates] = useState<[number, number][]>(
+    []
+  );
+  const [distanceKm, setDistanceKm] = useState<number | null>(null);
+  const [journeyMinutes, setJourneyMinutes] = useState<number | null>(null);
+  const [routeUsingFallback, setRouteUsingFallback] = useState(false);
+
+  // Action & feedback state
+  const [searching, setSearching] = useState<"pickup" | "destination" | "">("");
+  const [routing, setRouting] = useState(false);
+  const [booking, setBooking] = useState(false);
+  const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
-  const selectedRide = rides.find((ride) => ride.name === rideType)!;
+  // Bookings & live driver assignment state
+  const [rides, setRides] = useState<RideRecord[]>([]);
+  const [ridesLoading, setRidesLoading] = useState(true);
+  const [assignedDriversByRide, setAssignedDriversByRide] = useState<
+    Record<string, AssignedDriverDetails>
+  >({});
 
-  function handleBooking() {
-    if (!destination) {
-      setMessage("Please select your destination first.");
+  const selectedCategory = useMemo(
+    () =>
+      findRideCategory(categories, selectedCategoryName) ?? categories[0],
+    [categories, selectedCategoryName]
+  );
+
+  const fareBreakdown = useMemo(
+    () => calculateFareBreakdown(selectedCategory, distanceKm),
+    [selectedCategory, distanceKm]
+  );
+
+  const activeRide = useMemo(
+    () => rides.find((ride) => isActiveRideStatus(ride.status)) ?? null,
+    [rides]
+  );
+
+  const recentRides = useMemo(() => rides.slice(0, 5), [rides]);
+
+  const driverSearchCenter = useMemo<GeoPoint>(
+    () => currentLocation ?? { lat: pickup.lat, lng: pickup.lng },
+    [currentLocation, pickup.lat, pickup.lng]
+  );
+
+  // Load configurable fare rates from Supabase
+  const loadFareConfigs = useCallback(async () => {
+    const { data, error: cfgError } = await supabase
+      .from("ride_fare_configs")
+      .select(
+        "ride_category, ride_type, pricing_mode, base_fare, rate_per_km, description, sort_order, is_active"
+      )
+      .eq("is_active", true)
+      .order("sort_order", { ascending: true });
+
+    if (!cfgError && data && data.length > 0) {
+      setCategories(mergeFareConfigRows(data as FareConfigRow[]));
+    }
+  }, [supabase]);
+
+  // Fetch assigned driver details safely for rides that have a driver_id
+  const loadDriverDetailsForRides = useCallback(
+    async (rideList: RideRecord[]) => {
+      const ridesNeedingDriver = rideList.filter(
+        (ride) => Boolean(ride.driver_id)
+      );
+      if (ridesNeedingDriver.length === 0) return;
+
+      const entries = await Promise.all(
+        ridesNeedingDriver.slice(0, 5).map(async (ride) => {
+          const { data, error: rpcError } = await supabase.rpc(
+            "get_ride_driver_details",
+            { p_ride_id: ride.id }
+          );
+          if (rpcError || !data || !Array.isArray(data) || data.length === 0) {
+            return null;
+          }
+          return [ride.id, data[0] as AssignedDriverDetails] as const;
+        })
+      );
+
+      setAssignedDriversByRide((prev) => {
+        const next = { ...prev };
+        for (const entry of entries) {
+          if (entry) {
+            next[entry[0]] = entry[1];
+          }
+        }
+        return next;
+      });
+    },
+    [supabase]
+  );
+
+  // Load passenger's own booking history from Supabase
+  const loadPassengerRides = useCallback(
+    async (passengerId: string) => {
+      setRidesLoading(true);
+      const { data, error: ridesError } = await supabase
+        .from("rides")
+        .select("*")
+        .eq("passenger_id", passengerId)
+        .order("created_at", { ascending: false })
+        .limit(10);
+
+      setRidesLoading(false);
+
+      if (ridesError) {
+        console.error("Could not load passenger rides:", ridesError.message);
+        return;
+      }
+
+      const loaded = (data ?? []) as RideRecord[];
+      setRides(loaded);
+      void loadDriverDetailsForRides(loaded);
+    },
+    [supabase, loadDriverDetailsForRides]
+  );
+
+  // Fetch nearby available drivers within configurable radius from Supabase RPC
+  const loadNearbyDrivers = useCallback(
+    async (center: GeoPoint, radiusKm: number) => {
+      if (!userId) return;
+      setDriversLoading(true);
+      setDriversError("");
+
+      const { data, error: rpcError } = await supabase.rpc(
+        "get_nearby_available_drivers",
+        {
+          p_lat: center.lat,
+          p_lng: center.lng,
+          p_radius_km: radiusKm,
+          p_stale_minutes: DRIVER_STALE_MINUTES,
+        }
+      );
+
+      setDriversLoading(false);
+
+      if (rpcError) {
+        setDriversError(
+          `Could not fetch nearby drivers: ${rpcError.message}`
+        );
+        return;
+      }
+
+      setNearbyDrivers((data ?? []) as NearbyDriver[]);
+    },
+    [supabase, userId]
+  );
+
+  // Reverse geocode coordinates into a readable address via OpenStreetMap Nominatim
+  const reverseGeocode = useCallback(async (lat: number, lng: number) => {
+    try {
+      const params = new URLSearchParams({
+        lat: String(lat),
+        lon: String(lng),
+        format: "jsonv2",
+      });
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/reverse?${params.toString()}`
+      );
+      if (!response.ok) throw new Error("Reverse geocoding failed");
+      const data = (await response.json()) as { display_name?: string };
+      if (data.display_name) {
+        return data.display_name;
+      }
+    } catch {
+      // Fallback to coordinate label if Nominatim rate-limits or fails
+    }
+    return `Current Location (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+  }, []);
+
+  // Request browser geolocation for passenger's current position
+  const requestBrowserLocation = useCallback(
+    (applyAsPickup = false) => {
+      if (typeof window === "undefined" || !("geolocation" in navigator)) {
+        setLocationLoading(false);
+        setLocationError(
+          "Geolocation is not supported by your browser. Search for a pickup address instead."
+        );
+        return;
+      }
+
+      setLocationLoading(true);
+      setLocationError("");
+
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          const coords: GeoPoint = {
+            lat: Number(position.coords.latitude.toFixed(6)),
+            lng: Number(position.coords.longitude.toFixed(6)),
+          };
+          setCurrentLocation(coords);
+          setLocationLoading(false);
+
+          if (applyAsPickup || !pickupInitializedFromGps.current) {
+            pickupInitializedFromGps.current = true;
+            const resolvedName = await reverseGeocode(coords.lat, coords.lng);
+            const gpsLocation: MapLocation = {
+              name: resolvedName,
+              lat: coords.lat,
+              lng: coords.lng,
+            };
+            setPickup(gpsLocation);
+            setPickupQuery(resolvedName);
+            setPickupSuggestions([]);
+          }
+        },
+        (geoErr) => {
+          setLocationLoading(false);
+          if (geoErr.code === geoErr.PERMISSION_DENIED) {
+            setLocationError(
+              "Location access was denied. Enable GPS permissions to center on your live position, or search pickup manually."
+            );
+          } else if (geoErr.code === geoErr.TIMEOUT) {
+            setLocationError(
+              "Location request timed out. Showing Lahore map center — you can retry GPS or search manually."
+            );
+          } else {
+            setLocationError(
+              "Unable to retrieve your current location. You can still search or pick a location on the map."
+            );
+          }
+        },
+        {
+          enableHighAccuracy: true,
+          timeout: 10000,
+          maximumAge: 15000,
+        }
+      );
+    },
+    [reverseGeocode]
+  );
+
+  // Initialize authenticated passenger session
+  useEffect(() => {
+    let active = true;
+
+    async function initialise() {
+      const { data, error: authError } = await supabase.auth.getUser();
+      if (!active) return;
+
+      if (authError || !data.user) {
+        router.replace("/login");
+        return;
+      }
+
+      setUserId(data.user.id);
+      setUserEmail(data.user.email ?? "");
+      await Promise.all([loadFareConfigs(), loadPassengerRides(data.user.id)]);
+    }
+
+    void initialise();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session?.user) {
+        router.replace("/login");
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [supabase, router, loadFareConfigs, loadPassengerRides]);
+
+  // Get passenger's current GPS position on mount
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      requestBrowserLocation(false);
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [requestBrowserLocation]);
+
+  // Fetch nearby drivers + subscribe to Realtime driver location updates + periodic refresh
+  useEffect(() => {
+    if (!userId) return;
+
+    const initialTimer = window.setTimeout(() => {
+      void loadNearbyDrivers(driverSearchCenter, searchRadiusKm);
+    }, 0);
+
+    const channel = supabase
+      .channel(`nearby-drivers-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "driver_locations",
+        },
+        () => {
+          void loadNearbyDrivers(driverSearchCenter, searchRadiusKm);
+        }
+      )
+      .subscribe();
+
+    const interval = window.setInterval(() => {
+      void loadNearbyDrivers(driverSearchCenter, searchRadiusKm);
+    }, 15000);
+
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(interval);
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, userId, driverSearchCenter, searchRadiusKm, loadNearbyDrivers]);
+
+  // Subscribe to Realtime updates for this passenger's bookings
+  useEffect(() => {
+    if (!userId) return;
+
+    const channel = supabase
+      .channel(`passenger-rides-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "rides",
+          filter: `passenger_id=eq.${userId}`,
+        },
+        (payload) => {
+          const updatedRow = payload.new as RideRecord | undefined;
+          if (!updatedRow || !updatedRow.id) {
+            void loadPassengerRides(userId);
+            return;
+          }
+
+          setRides((prev) => {
+            const exists = prev.some((item) => item.id === updatedRow.id);
+            const next = exists
+              ? prev.map((item) =>
+                  item.id === updatedRow.id ? updatedRow : item
+                )
+              : [updatedRow, ...prev];
+            return next.sort(
+              (a, b) =>
+                Date.parse(b.created_at) - Date.parse(a.created_at)
+            );
+          });
+
+          if (updatedRow.driver_id) {
+            void loadDriverDetailsForRides([updatedRow]);
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, userId, loadPassengerRides, loadDriverDetailsForRides]);
+
+  // Search pickup or destination via OpenStreetMap Nominatim
+  async function searchLocation(kind: "pickup" | "destination") {
+    const query =
+      kind === "pickup" ? pickupQuery.trim() : destinationQuery.trim();
+
+    setError("");
+    setMessage("");
+
+    if (!query) {
+      setError(`Enter a ${kind} location first.`);
       return;
     }
 
-    setMessage(
-      `Your ${rideType} ride to ${destination} is ready for the next booking step.`
-    );
+    setSearching(kind);
+
+    try {
+      const params = new URLSearchParams({
+        q: `${query}, Lahore, Punjab, Pakistan`,
+        format: "jsonv2",
+        limit: "5",
+        countrycodes: "pk",
+        viewbox: "74.05,31.80,74.55,31.25",
+        bounded: "1",
+      });
+
+      const response = await fetch(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`
+      );
+
+      if (!response.ok) {
+        throw new Error("Location search is temporarily unavailable.");
+      }
+
+      const results = (await response.json()) as GeoResult[];
+      if (!results.length) {
+        throw new Error(
+          "Location not found in the Lahore area. Try a nearby landmark or click directly on the map."
+        );
+      }
+
+      if (results.length === 1) {
+        applySearchResult(kind, results[0]);
+      } else if (kind === "pickup") {
+        setPickupSuggestions(results);
+      } else {
+        setDestinationSuggestions(results);
+      }
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not find this location."
+      );
+    } finally {
+      setSearching("");
+    }
   }
 
+  function applySearchResult(kind: "pickup" | "destination", result: GeoResult) {
+    const location: MapLocation = {
+      name: result.display_name,
+      lat: Number(result.lat),
+      lng: Number(result.lon),
+    };
+
+    if (kind === "pickup") {
+      setPickup(location);
+      setPickupQuery(result.display_name);
+      setPickupSuggestions([]);
+    } else {
+      setDestination(location);
+      setDestinationQuery(result.display_name);
+      setDestinationSuggestions([]);
+    }
+  }
+
+  // Handle clicking on the map to choose pickup or destination
+  async function handleMapSelect(
+    kind: "pickup" | "destination",
+    lat: number,
+    lng: number
+  ) {
+    setMapSelectionMode("none");
+    setError("");
+    const address = await reverseGeocode(lat, lng);
+    const chosen: MapLocation = {
+      name: address,
+      lat: Number(lat.toFixed(6)),
+      lng: Number(lng.toFixed(6)),
+    };
+
+    if (kind === "pickup") {
+      setPickup(chosen);
+      setPickupQuery(address);
+      setPickupSuggestions([]);
+    } else {
+      setDestination(chosen);
+      setDestinationQuery(address);
+      setDestinationSuggestions([]);
+    }
+  }
+
+  // Compute road route, distance (km), and duration whenever pickup or destination changes
+  useEffect(() => {
+    if (!destination) {
+      return;
+    }
+
+    const selectedDestination = destination;
+    let cancelled = false;
+
+    async function loadRoute() {
+      setRouting(true);
+      setError("");
+      setRouteUsingFallback(false);
+
+      try {
+        const url =
+          `https://router.project-osrm.org/route/v1/driving/` +
+          `${pickup.lng},${pickup.lat};` +
+          `${selectedDestination.lng},${selectedDestination.lat}` +
+          "?overview=full&geometries=geojson";
+
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error("OSRM route service unavailable.");
+        }
+
+        const result = (await response.json()) as {
+          routes?: Array<{
+            distance: number;
+            duration: number;
+            geometry: { coordinates: [number, number][] };
+          }>;
+        };
+        const route = result.routes?.[0];
+        if (!route) {
+          throw new Error("No driving route was found.");
+        }
+
+        if (cancelled) return;
+
+        const coordinates: [number, number][] = route.geometry.coordinates.map(
+          (point) => [point[1], point[0]]
+        );
+
+        setRouteCoordinates(coordinates);
+        setDistanceKm(Number((route.distance / 1000).toFixed(2)));
+        setJourneyMinutes(Math.max(1, Math.ceil(route.duration / 60)));
+      } catch {
+        if (cancelled) return;
+        const straightKm = haversineDistanceKm(
+          pickup.lat,
+          pickup.lng,
+          selectedDestination.lat,
+          selectedDestination.lng
+        );
+        const estimatedRoadKm = Number(
+          Math.max(0.1, straightKm * 1.25).toFixed(2)
+        );
+        setRouteCoordinates([
+          [pickup.lat, pickup.lng],
+          [selectedDestination.lat, selectedDestination.lng],
+        ]);
+        setDistanceKm(estimatedRoadKm);
+        setJourneyMinutes(estimateFallbackDurationMinutes(estimatedRoadKm));
+        setRouteUsingFallback(true);
+      } finally {
+        if (!cancelled) {
+          setRouting(false);
+        }
+      }
+    }
+
+    void loadRoute();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pickup, destination]);
+
+  // Save booking through trusted backend endpoint (verified & persisted in Supabase)
+  async function handleBooking() {
+    setError("");
+    setMessage("");
+
+    if (!userId) {
+      setError("Your session is not ready. Please sign in again.");
+      return;
+    }
+
+    if (!destination) {
+      setError("Please select a destination before booking.");
+      return;
+    }
+
+    if (routing || distanceKm === null) {
+      setError("Please wait for the route distance and fare to finish loading.");
+      return;
+    }
+
+    const straightKm = haversineDistanceKm(
+      pickup.lat,
+      pickup.lng,
+      destination.lat,
+      destination.lng
+    );
+    if (straightKm < 0.05) {
+      setError("Pickup and destination must be at least 50 meters apart.");
+      return;
+    }
+
+    setBooking(true);
+
+    try {
+      const response = await fetch("/api/rides/book", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pickup,
+          destination,
+          rideCategory: selectedCategory.rideCategory,
+          paymentMethod,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as {
+        booking?: RideRecord;
+        error?: string;
+      };
+
+      if (!response.ok || !payload.booking) {
+        throw new Error(
+          payload.error || "Booking could not be saved in Supabase."
+        );
+      }
+
+      const confirmed = payload.booking;
+      setRides((prev) => [
+        confirmed,
+        ...prev.filter((item) => item.id !== confirmed.id),
+      ]);
+      setMessage(
+        `Ride booked and confirmed in Supabase! Booking ID: ${confirmed.id}`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? `Booking failed: ${err.message}`
+          : "Booking failed. Please try again."
+      );
+    } finally {
+      setBooking(false);
+    }
+  }
+
+  async function handleCancelRide(rideId: string) {
+    setError("");
+    setMessage("");
+    setCancellingId(rideId);
+
+    try {
+      const { data, error: cancelError } = await supabase
+        .from("rides")
+        .update({
+          status: "cancelled",
+          cancellation_reason: "Cancelled by passenger",
+        })
+        .eq("id", rideId)
+        .eq("passenger_id", userId)
+        .in("status", ["pending", "accepted"])
+        .select("*")
+        .single();
+
+      if (cancelError || !data) {
+        throw new Error(
+          cancelError?.message || "Could not cancel this ride."
+        );
+      }
+
+      const updated = data as RideRecord;
+      setRides((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      setMessage(`Booking ${updated.id} has been cancelled.`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to cancel booking."
+      );
+    } finally {
+      setCancellingId(null);
+    }
+  }
+
+  async function handleLogout() {
+    setError("");
+    const { error: logoutError } = await supabase.auth.signOut();
+    if (logoutError) {
+      setError(logoutError.message);
+      return;
+    }
+    router.replace("/login");
+  }
+
+  const activeDriver = activeRide
+    ? assignedDriversByRide[activeRide.id] ?? null
+    : null;
+
   return (
-    <main className="min-h-screen bg-[#f7fbf9] text-[#183b38]">
-      <div className="flex min-h-screen">
-        <aside className="hidden w-64 shrink-0 border-r border-[#dcece5] bg-white p-6 md:flex md:flex-col">
-          <Link href="/" className="text-2xl font-extrabold">
+    <div className="min-h-screen bg-[#f7fbf9] text-[#183b38] md:flex">
+      <aside className="w-full shrink-0 border-b border-[#dcece5] bg-white p-5 md:min-h-screen md:w-64 md:border-b-0 md:border-r md:flex md:flex-col">
+        <div>
+          <Link href="/" className="text-2xl font-extrabold tracking-tight">
             Trust<span className="text-[#078879]">GO</span>
           </Link>
-          <p className="mt-1 text-xs text-[#718c85]">Safer Rides. Brighter Journeys.</p>
+          <p className="mt-1 text-xs text-[#718c85]">
+            Safer Rides. Brighter Journeys.
+          </p>
+          {userEmail && (
+            <p className="mt-3 truncate rounded-lg bg-[#f2f9f6] px-3 py-1.5 text-xs font-medium text-[#315b55]">
+              {userEmail}
+            </p>
+          )}
+        </div>
 
-          <nav className="mt-10 space-y-2">
-            {[
-              ["⌂", "Home", "/passenger"],
-              ["↗", "Book a Ride", "/passenger"],
-              ["◷", "My Rides", "/passenger/rides"],
-              ["♡", "Emergency", "/passenger/emergency"],
-              ["♙", "Profile", "/passenger/profile"],
-              ["⚙", "Settings", "/passenger/settings"],
-            ].map(([icon, label, href]) => (
-              <Link
-                key={label}
-                href={href}
-                className={`flex items-center gap-3 rounded-xl px-4 py-3 font-medium transition hover:bg-[#e0f2eb] ${
-                  label === "Home" ? "bg-[#d9f0e9] text-[#078879]" : ""
-                }`}
-              >
-                <span>{icon}</span>
-                {label}
-              </Link>
-            ))}
-          </nav>
+        <nav className="mt-6 flex gap-2 overflow-x-auto pb-1 md:mt-8 md:flex-col md:overflow-visible md:pb-0">
+          <Link
+            href="/passenger"
+            className="shrink-0 rounded-xl bg-[#d9f0e9] px-4 py-3 text-sm font-semibold text-[#078879]"
+          >
+            ↗ Book a Ride
+          </Link>
+          <Link
+            href="/passenger/rides"
+            className="shrink-0 rounded-xl px-4 py-3 text-sm font-medium text-[#315b55] transition hover:bg-[#e0f2eb]"
+          >
+            ◷ My Rides
+          </Link>
+          <Link
+            href="/driver"
+            className="shrink-0 rounded-xl px-4 py-3 text-sm font-medium text-[#315b55] transition hover:bg-[#e0f2eb]"
+          >
+            🚘 Driver Portal
+          </Link>
+        </nav>
 
-          <div className="mt-auto rounded-2xl bg-[#e0f2eb] p-4">
-            <p className="font-bold">Your safety matters</p>
-            <p className="mt-2 text-sm leading-6 text-[#52716c]">
-              Verified drivers and thoughtful ride features.
+        <div className="mt-auto hidden rounded-2xl bg-[#e0f2eb] p-4 md:block">
+          <p className="text-sm font-bold text-[#183b38]">Your safety matters</p>
+          <p className="mt-1 text-xs leading-5 text-[#52716c]">
+            Live GPS nearby drivers, transparent fares, and verified ride tracking.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          className="mt-4 w-full rounded-xl border border-[#d7e6df] px-4 py-2.5 text-left text-sm font-semibold text-[#315b55] transition hover:border-[#078879] hover:bg-[#f7fbf9]"
+        >
+          Log out
+        </button>
+      </aside>
+
+      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+        <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#078879]">
+              Passenger Dashboard
+            </p>
+            <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
+              Book your ride
+            </h1>
+            <p className="mt-1 text-sm text-[#607a75]">
+              View nearby online drivers in real time, compare fixed and dynamic fares, and track your booking live.
             </p>
           </div>
-        </aside>
 
-        <section className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
-          <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h1 className="text-2xl font-extrabold sm:text-3xl">
-                Welcome to TrustGO
-              </h1>
-              <p className="mt-2 text-[#607a75]">
-                Where would you like to go today?
-              </p>
-            </div>
-            <Link
-              href="/login"
-              className="rounded-xl border border-[#d7e6df] bg-white px-4 py-2 text-sm font-semibold hover:border-[#078879]"
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => requestBrowserLocation(true)}
+              disabled={locationLoading}
+              className="rounded-xl border border-[#cce8df] bg-white px-4 py-2.5 text-xs font-semibold text-[#078879] shadow-sm transition hover:bg-[#e0f2eb] disabled:opacity-60"
             >
-              Log out
-            </Link>
-          </header>
+              {locationLoading ? "Locating GPS..." : "📍 Use my current location"}
+            </button>
 
-          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px]">
-            <div className="min-w-0 space-y-5">
-              <div className="grid gap-5 rounded-3xl border border-[#dcece5] bg-white p-5 shadow-sm lg:grid-cols-[minmax(270px,0.8fr)_1.2fr]">
-                <div className="space-y-5">
-                  <div>
-                    <p className="text-sm font-semibold text-[#078879]">PICKUP LOCATION</p>
-                    <div className="mt-2 rounded-xl border border-[#d7e6df] bg-[#f7fbf9] p-3">
-                      Your pickup: UET Lahore
+            <Link
+              href="/passenger/rides"
+              className="rounded-xl bg-[#078879] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#066e62]"
+            >
+              View Booking History
+            </Link>
+          </div>
+        </header>
+
+        {locationError && (
+          <div
+            role="status"
+            className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-800"
+          >
+            {locationError}
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 break-words rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            {error}
+          </div>
+        )}
+
+        {message && (
+          <div
+            role="status"
+            className="mb-4 break-words rounded-xl border border-[#b8ddd0] bg-[#e0f2eb] p-4 text-sm font-medium text-[#066e62]"
+          >
+            {message}
+          </div>
+        )}
+
+        {/* Active Ride Live Tracker */}
+        {activeRide && (
+          <section className="mb-6 rounded-2xl border border-[#b8ddd0] bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                  Live Booking Status
+                </p>
+                <h2 className="mt-0.5 text-lg font-extrabold">
+                  {activeRide.ride_category || activeRide.ride_type} •{" "}
+                  {formatCurrencyPkr(
+                    activeRide.final_fare ?? activeRide.estimated_fare
+                  )}
+                </h2>
+                <p className="mt-0.5 text-xs text-[#718c85]">
+                  Booking ID: <span className="font-mono">{activeRide.id}</span>
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span
+                  className={`rounded-full border px-3 py-1 text-xs font-semibold ${getStatusBadgeClasses(
+                    activeRide.status
+                  )}`}
+                >
+                  {getStatusLabel(activeRide.status)}
+                </span>
+
+                {(activeRide.status === "pending" ||
+                  activeRide.status === "accepted") && (
+                  <button
+                    type="button"
+                    onClick={() => handleCancelRide(activeRide.id)}
+                    disabled={cancellingId === activeRide.id}
+                    className="rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                  >
+                    {cancellingId === activeRide.id
+                      ? "Cancelling..."
+                      : "Cancel ride"}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Lifecycle Progress Steps */}
+            <div className="mt-4 grid grid-cols-4 gap-2 text-center text-xs font-semibold">
+              {[
+                { key: "pending", label: "Pending" },
+                { key: "accepted", label: "Accepted" },
+                { key: "ongoing", label: "Ongoing" },
+                { key: "completed", label: "Completed" },
+              ].map((step, index) => {
+                const order = ["pending", "accepted", "ongoing", "completed"];
+                const currentIndex = order.indexOf(activeRide.status);
+                const reached = currentIndex >= index;
+                return (
+                  <div
+                    key={step.key}
+                    className={`rounded-xl border px-2 py-2 ${
+                      reached
+                        ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
+                        : "border-[#e6efeb] bg-[#f7fbf9] text-[#8aa099]"
+                    }`}
+                  >
+                    {step.label}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-4 grid gap-4 md:grid-cols-2">
+              <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-3.5 text-sm">
+                <p className="break-words">
+                  <span className="font-semibold text-[#078879]">Pickup:</span>{" "}
+                  {activeRide.pickup_address}
+                </p>
+                <p className="break-words">
+                  <span className="font-semibold text-rose-600">
+                    Destination:
+                  </span>{" "}
+                  {activeRide.destination_address}
+                </p>
+                <p className="text-xs text-[#607a75]">
+                  Distance:{" "}
+                  {activeRide.distance_km != null
+                    ? `${activeRide.distance_km} km`
+                    : "—"}{" "}
+                  • Est. duration:{" "}
+                  {activeRide.estimated_duration_minutes != null
+                    ? `${activeRide.estimated_duration_minutes} min`
+                    : "—"}{" "}
+                  • Payment:{" "}
+                  <span className="uppercase">
+                    {activeRide.payment_method || "cash"}
+                  </span>{" "}
+                  ({activeRide.payment_status || "pending"})
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#f7fbf9] p-3.5 text-sm">
+                {activeRide.driver_id ? (
+                  activeDriver ? (
+                    <div className="space-y-1">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                        Assigned Driver
+                      </p>
+                      <p className="font-bold">
+                        {activeDriver.full_name}
+                        {activeDriver.gender
+                          ? ` (${activeDriver.gender})`
+                          : ""}
+                      </p>
+                      {activeDriver.phone && (
+                        <p className="text-xs text-[#52716c]">
+                          Phone: {activeDriver.phone}
+                        </p>
+                      )}
+                      <p className="text-xs text-[#52716c]">
+                        Vehicle:{" "}
+                        {[
+                          activeDriver.vehicle_type,
+                          activeDriver.color,
+                          activeDriver.make,
+                          activeDriver.model,
+                        ]
+                          .filter(Boolean)
+                          .join(" • ") || "Verified TrustGO vehicle"}
+                        {activeDriver.registration_number
+                          ? ` (${activeDriver.registration_number})`
+                          : ""}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[#607a75]">
+                      Driver assigned! Loading driver and vehicle details...
+                    </p>
+                  )
+                ) : (
+                  <div className="space-y-1">
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
+                      Waiting for Driver Acceptance
+                    </p>
+                    <p className="text-xs leading-5 text-[#607a75]">
+                      Your booking request is live in Supabase. Nearby online drivers can accept it on their dashboard, and your status will update automatically.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+
+        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+          {/* Left column: Booking controls */}
+          <section className="space-y-6">
+            {/* Pickup & Destination Card */}
+            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h2 className="text-lg font-bold">1. Journey locations</h2>
+                <div className="flex gap-1.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMapSelectionMode((prev) =>
+                        prev === "pickup" ? "none" : "pickup"
+                      )
+                    }
+                    className={`rounded-lg border px-2.5 py-1 font-medium transition ${
+                      mapSelectionMode === "pickup"
+                        ? "border-[#078879] bg-[#078879] text-white"
+                        : "border-[#d7e6df] text-[#315b55] hover:bg-[#f2f9f6]"
+                    }`}
+                  >
+                    {mapSelectionMode === "pickup"
+                      ? "Click map for pickup..."
+                      : "Pick pickup on map"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setMapSelectionMode((prev) =>
+                        prev === "destination" ? "none" : "destination"
+                      )
+                    }
+                    className={`rounded-lg border px-2.5 py-1 font-medium transition ${
+                      mapSelectionMode === "destination"
+                        ? "border-rose-600 bg-rose-600 text-white"
+                        : "border-[#d7e6df] text-[#315b55] hover:bg-[#f2f9f6]"
+                    }`}
+                  >
+                    {mapSelectionMode === "destination"
+                      ? "Click map for destination..."
+                      : "Pick drop on map"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Pickup Search */}
+              <label
+                htmlFor="pickup-input"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#078879]"
+              >
+                Pickup location
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="pickup-input"
+                  value={pickupQuery}
+                  onChange={(event) => setPickupQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void searchLocation("pickup");
+                    }
+                  }}
+                  placeholder="Search pickup in Lahore"
+                  className="min-w-0 flex-1 rounded-xl border border-[#d7e6df] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#078879]"
+                />
+                <button
+                  type="button"
+                  onClick={() => searchLocation("pickup")}
+                  disabled={searching !== ""}
+                  className="rounded-xl bg-[#f2f9f6] px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] disabled:opacity-50"
+                >
+                  {searching === "pickup" ? "Searching..." : "Find pickup"}
+                </button>
+              </div>
+
+              {pickupSuggestions.length > 0 && (
+                <ul className="mt-2 divide-y divide-[#eef5f2] overflow-hidden rounded-xl border border-[#d7e6df] bg-white text-xs">
+                  {pickupSuggestions.map((item) => (
+                    <li key={item.place_id}>
+                      <button
+                        type="button"
+                        onClick={() => applySearchResult("pickup", item)}
+                        className="w-full px-3 py-2 text-left hover:bg-[#f2f9f6]"
+                      >
+                        {item.display_name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              <p className="mb-4 mt-1.5 break-words text-xs text-[#718c85]">
+                Selected pickup: <span className="font-medium text-[#183b38]">{pickup.name}</span>
+              </p>
+
+              {/* Destination Search */}
+              <label
+                htmlFor="destination-input"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#078879]"
+              >
+                Destination
+              </label>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <input
+                  id="destination-input"
+                  value={destinationQuery}
+                  onChange={(event) => setDestinationQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") {
+                      event.preventDefault();
+                      void searchLocation("destination");
+                    }
+                  }}
+                  placeholder="e.g. Packages Mall, Gulberg, Lahore"
+                  className="min-w-0 flex-1 rounded-xl border border-[#d7e6df] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#078879]"
+                />
+                <button
+                  type="button"
+                  onClick={() => searchLocation("destination")}
+                  disabled={searching !== ""}
+                  className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#066e62] disabled:opacity-50"
+                >
+                  {searching === "destination"
+                    ? "Searching..."
+                    : "Find destination"}
+                </button>
+              </div>
+
+              {destinationSuggestions.length > 0 && (
+                <ul className="mt-2 divide-y divide-[#eef5f2] overflow-hidden rounded-xl border border-[#d7e6df] bg-white text-xs">
+                  {destinationSuggestions.map((item) => (
+                    <li key={item.place_id}>
+                      <button
+                        type="button"
+                        onClick={() => applySearchResult("destination", item)}
+                        className="w-full px-3 py-2 text-left hover:bg-[#f2f9f6]"
+                      >
+                        {item.display_name}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {destination && (
+                <p className="mt-1.5 break-words text-xs text-[#718c85]">
+                  Selected destination:{" "}
+                  <span className="font-medium text-[#183b38]">
+                    {destination.name}
+                  </span>
+                </p>
+              )}
+            </div>
+
+            {/* Ride Category Selection */}
+            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-bold">2. Choose your ride</h2>
+                <span className="text-xs text-[#718c85]">
+                  Only Premium & AC scale by distance
+                </span>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                {categories.map((option) => {
+                  const preview = calculateFareBreakdown(option, distanceKm);
+                  const isSelected =
+                    selectedCategory.rideCategory === option.rideCategory;
+
+                  return (
+                    <button
+                      key={option.rideCategory}
+                      type="button"
+                      onClick={() => setSelectedCategoryName(option.rideCategory)}
+                      className={`rounded-xl border p-4 text-left transition ${
+                        isSelected
+                          ? "border-[#078879] bg-[#e0f2eb]/60 ring-1 ring-[#078879]"
+                          : "border-[#dcece5] hover:border-[#078879]"
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="text-2xl">{option.icon}</span>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                            option.pricingMode === "dynamic"
+                              ? "bg-amber-50 text-amber-800"
+                              : "bg-[#e0f2eb] text-[#078879]"
+                          }`}
+                        >
+                          {option.badge}
+                        </span>
+                      </div>
+
+                      <p className="mt-2 font-bold text-[#183b38]">
+                        {option.rideCategory}
+                      </p>
+
+                      <p className="mt-0.5 text-xs text-[#607a75]">
+                        {option.description}
+                      </p>
+
+                      <p className="mt-2 text-sm font-extrabold text-[#078879]">
+                        {option.pricingMode === "fixed"
+                          ? `${formatCurrencyPkr(option.baseFare)} (Fixed)`
+                          : distanceKm !== null
+                          ? formatCurrencyPkr(preview.finalFare)
+                          : `PKR ${option.baseFare} + PKR ${option.ratePerKm}/km`}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Fare Breakdown & Booking Confirmation */}
+            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <h2 className="mb-4 text-lg font-bold">
+                3. Fare breakdown & payment
+              </h2>
+
+              {routing ? (
+                <div className="rounded-xl bg-[#f7fbf9] p-4 text-sm text-[#52716c]">
+                  Calculating road distance and travel duration...
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="rounded-xl bg-[#f7fbf9] p-3.5">
+                      <p className="text-xs text-[#718c85]">Distance</p>
+                      <p className="mt-1 text-lg font-extrabold">
+                        {distanceKm === null ? "—" : `${distanceKm} km`}
+                      </p>
+                    </div>
+                    <div className="rounded-xl bg-[#f7fbf9] p-3.5">
+                      <p className="text-xs text-[#718c85]">Est. duration</p>
+                      <p className="mt-1 text-lg font-extrabold">
+                        {journeyMinutes === null
+                          ? "—"
+                          : `${journeyMinutes} min`}
+                      </p>
                     </div>
                   </div>
 
-                  <div>
-                    <label htmlFor="destination" className="text-sm font-semibold text-[#078879]">
-                      DROP-OFF LOCATION
-                    </label>
-                    <select
-                      id="destination"
-                      value={destination}
-                      onChange={(event) => {
-                        setDestination(event.target.value);
-                        setMessage("");
-                      }}
-                      className="mt-2 w-full rounded-xl border border-[#d7e6df] bg-white p-3 outline-none focus:border-[#078879]"
-                    >
-                      <option value="">Where would you like to go?</option>
-                      {destinations.map((place) => (
-                        <option key={place} value={place}>{place}</option>
-                      ))}
-                    </select>
+                  {routeUsingFallback && (
+                    <p className="text-xs text-amber-700">
+                      Road routing server was busy; showing estimated road distance.
+                    </p>
+                  )}
+
+                  {/* Explicit Fare Breakdown */}
+                  <div className="space-y-2 rounded-xl border border-[#e3eee9] bg-[#fbfdfc] p-4 text-sm">
+                    <div className="flex justify-between">
+                      <span className="text-[#607a75]">Selected category</span>
+                      <span className="font-semibold">
+                        {fareBreakdown.rideCategory} ({fareBreakdown.pricingMode === "dynamic" ? "Dynamic" : "Fixed"})
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between">
+                      <span className="text-[#607a75]">Base fare</span>
+                      <span className="font-semibold">
+                        {formatCurrencyPkr(fareBreakdown.baseFare)}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between">
+                      <span className="text-[#607a75]">
+                        {fareBreakdown.pricingMode === "dynamic"
+                          ? `Distance fare (${fareBreakdown.distanceKm} km × PKR ${fareBreakdown.ratePerKm}/km)`
+                          : "Distance adjustment"}
+                      </span>
+                      <span className="font-semibold">
+                        {fareBreakdown.pricingMode === "dynamic"
+                          ? formatCurrencyPkr(fareBreakdown.additionalFare)
+                          : "Fixed (PKR 0)"}
+                      </span>
+                    </div>
+
+                    <div className="border-t border-[#e3eee9] pt-2 flex items-center justify-between">
+                      <span className="font-bold text-[#183b38]">
+                        Final Fare
+                      </span>
+                      <span className="text-xl font-extrabold text-[#078879]">
+                        {fareBreakdown.pricingMode === "dynamic" &&
+                        distanceKm === null
+                          ? `From ${formatCurrencyPkr(fareBreakdown.baseFare)}`
+                          : formatCurrencyPkr(fareBreakdown.finalFare)}
+                      </span>
+                    </div>
                   </div>
 
+                  {/* Payment Method */}
                   <div>
-                    <p className="mb-3 text-sm font-semibold">Choose your ride</p>
-                    <div className="grid grid-cols-2 gap-2">
-                      {rides.map((ride) => (
+                    <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#078879]">
+                      Payment method
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {(["cash", "card", "wallet"] as const).map((method) => (
                         <button
-                          key={ride.name}
+                          key={method}
                           type="button"
-                          onClick={() => {
-                            setRideType(ride.name);
-                            setMessage("");
-                          }}
-                          className={`rounded-xl border p-3 text-left transition ${
-                            rideType === ride.name
-                              ? "border-[#078879] bg-[#e0f2eb]"
-                              : "border-[#e0eae5] hover:border-[#078879]"
+                          onClick={() => setPaymentMethod(method)}
+                          className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                            paymentMethod === method
+                              ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
+                              : "border-[#dcece5] text-[#52716c] hover:border-[#078879]"
                           }`}
                         >
-                          <span className="text-xl">{ride.icon}</span>
-                          <span className="mt-2 block text-sm font-bold">{ride.name}</span>
-                          <span className="mt-1 block text-xs text-[#718c85]">{ride.time}</span>
+                          {PAYMENT_METHOD_LABELS[method]}
                         </button>
                       ))}
                     </div>
                   </div>
+                </div>
+              )}
 
-                  <div className="rounded-xl bg-[#f7fbf9] p-3">
-                    <p className="text-sm text-[#607a75]">Estimated fare</p>
-                    <p className="mt-1 text-2xl font-extrabold">
-                      Rs. {selectedRide.fare}
-                    </p>
-                    <p className="mt-1 text-xs text-[#829892]">
-                      Sample fare only; actual fares will be calculated later.
-                    </p>
-                  </div>
+              <button
+                type="button"
+                onClick={handleBooking}
+                disabled={
+                  booking ||
+                  routing ||
+                  !userId ||
+                  !destination ||
+                  distanceKm === null
+                }
+                className="mt-5 w-full rounded-xl bg-[#078879] px-5 py-3.5 font-bold text-white shadow-md shadow-[#078879]/20 transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {booking
+                  ? "Confirming booking in Supabase..."
+                  : "Book Ride →"}
+              </button>
+            </div>
+          </section>
 
-                  <button
-                    type="button"
-                    onClick={handleBooking}
-                    className="w-full rounded-xl bg-[#078879] px-5 py-4 font-bold text-white transition hover:bg-[#066e62]"
-                  >
-                    Book Ride →
-                  </button>
-
-                  {message && (
-                    <p role="status" className="rounded-xl bg-[#e0f2eb] p-3 text-sm leading-6 text-[#176b5e]">
-                      {message}
-                    </p>
-                  )}
+          {/* Right column: Interactive Map + Nearby Drivers + Booking History */}
+          <section className="space-y-6">
+            {/* Map Card */}
+            <div className="overflow-hidden rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold">
+                    Live Lahore map & nearby drivers
+                  </h2>
+                  <p className="text-xs text-[#607a75]">
+                    {driversLoading
+                      ? "Refreshing live driver locations..."
+                      : `${nearbyDrivers.length} online available driver${
+                          nearbyDrivers.length === 1 ? "" : "s"
+                        } within ${searchRadiusKm} km`}
+                  </p>
                 </div>
 
-                <div className="min-h-[360px] overflow-hidden rounded-2xl">
-                  <PassengerMap destination={destination} />
+                <div className="flex items-center gap-2 text-xs">
+                  <label
+                    htmlFor="radius-select"
+                    className="font-semibold text-[#52716c]"
+                  >
+                    Radius:
+                  </label>
+                  <select
+                    id="radius-select"
+                    value={searchRadiusKm}
+                    onChange={(event) =>
+                      setSearchRadiusKm(Number(event.target.value))
+                    }
+                    className="rounded-lg border border-[#d7e6df] bg-white px-2.5 py-1.5 font-semibold text-[#183b38] outline-none focus:border-[#078879]"
+                  >
+                    {RADIUS_OPTIONS_KM.map((km) => (
+                      <option key={km} value={km}>
+                        {km} km
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-3">
-                {[
-                  ["✓", "Verified Drivers", "Driver verification supports safer journeys."],
-                  ["♡", "Your Preferences", "Choose ride options that suit you."],
-                  ["⌖", "Ride Updates", "Follow your ride status as it changes."],
-                ].map(([icon, title, description]) => (
-                  <div key={title} className="rounded-2xl border border-[#e0eee8] bg-white p-5">
-                    <span className="text-2xl text-[#078879]">{icon}</span>
-                    <h2 className="mt-3 font-bold">{title}</h2>
-                    <p className="mt-2 text-sm leading-6 text-[#607a75]">{description}</p>
+              {/* Map Legend */}
+              <div className="mb-3 flex flex-wrap gap-3 text-[11px] font-medium text-[#52716c]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-blue-600" />
+                  Your GPS
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#078879]" />
+                  Pickup
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full bg-rose-600" />
+                  Destination
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span>🚘 / 👩</span>
+                  Nearby Drivers (click marker for info)
+                </span>
+              </div>
+
+              <div className="h-[420px] overflow-hidden rounded-xl border border-[#e3eee9]">
+                <PassengerMap
+                  currentLocation={currentLocation}
+                  pickup={pickup}
+                  destination={destination}
+                  routeCoordinates={routeCoordinates}
+                  nearbyDrivers={nearbyDrivers}
+                  driverSearchCenter={driverSearchCenter}
+                  searchRadiusKm={searchRadiusKm}
+                  mapSelectionMode={mapSelectionMode}
+                  onMapSelect={handleMapSelect}
+                />
+              </div>
+
+              {driversError && (
+                <p className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700">
+                  {driversError}
+                </p>
+              )}
+
+              {/* Nearby Drivers Summary / Empty State */}
+              <div className="mt-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-[#183b38]">
+                    Nearby available drivers
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void loadNearbyDrivers(driverSearchCenter, searchRadiusKm)
+                    }
+                    className="text-xs font-semibold text-[#078879] hover:underline"
+                  >
+                    Refresh drivers
+                  </button>
+                </div>
+
+                {driversLoading && nearbyDrivers.length === 0 ? (
+                  <p className="rounded-xl bg-[#f7fbf9] p-3 text-xs text-[#607a75]">
+                    Searching Supabase for online drivers near you...
+                  </p>
+                ) : nearbyDrivers.length === 0 ? (
+                  <div className="rounded-xl border border-dashed border-[#cce8df] bg-[#f7fbf9] p-4 text-xs leading-5 text-[#607a75]">
+                    No online drivers with a recent GPS update were found within{" "}
+                    <span className="font-semibold">{searchRadiusKm} km</span>.
+                    You can increase the search radius above or still submit a
+                    ride request for incoming drivers.
                   </div>
-                ))}
+                ) : (
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    {nearbyDrivers.slice(0, 4).map((driver) => (
+                      <div
+                        key={driver.driver_id}
+                        className="rounded-xl border border-[#e3eee9] bg-[#fbfdfc] p-3 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-bold text-[#183b38]">
+                            {driver.driver_name}
+                          </span>
+                          <span className="rounded-full bg-[#e0f2eb] px-2 py-0.5 font-semibold text-[#078879]">
+                            {driver.distance_km.toFixed(2)} km
+                          </span>
+                        </div>
+                        <p className="mt-1 text-[#52716c]">
+                          {driver.vehicle_type}
+                          {driver.vehicle_make || driver.vehicle_model
+                            ? ` • ${[
+                                driver.vehicle_color,
+                                driver.vehicle_make,
+                                driver.vehicle_model,
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}`
+                            : ""}
+                        </p>
+                        <p className="mt-1 text-[11px] text-[#829892]">
+                          Updated {formatRelativeTime(driver.updated_at)}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
 
-            <aside className="space-y-5">
-              <div className="rounded-2xl bg-[#086f66] p-6 text-white">
-                <h2 className="text-xl font-extrabold">Move safely with TrustGO</h2>
-                <p className="mt-2 text-sm leading-6 text-white/80">
-                  Because every journey matters.
-                </p>
+            {/* Recent Bookings History Card */}
+            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <div className="mb-4 flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold">Your bookings</h2>
+                  <p className="text-xs text-[#718c85]">
+                    Showing bookings for your authenticated passenger account
+                  </p>
+                </div>
+                <Link
+                  href="/passenger/rides"
+                  className="text-xs font-semibold text-[#078879] hover:underline"
+                >
+                  View all →
+                </Link>
               </div>
 
-              <div className="rounded-2xl border border-[#dcece5] bg-white p-5">
-                <h2 className="font-bold">Quick Actions</h2>
-                <Link href="/passenger" className="mt-4 block rounded-xl bg-[#f7fbf9] p-3 text-sm hover:bg-[#e0f2eb]">
-                  ↗ Book a Ride
-                </Link>
-                <Link href="/passenger/emergency" className="mt-2 block rounded-xl bg-[#f7fbf9] p-3 text-sm hover:bg-[#e0f2eb]">
-                  ☎ Emergency Contact
-                </Link>
-                <p className="mt-3 text-xs leading-5 text-[#718c85]">
-                  Emergency contact setup will be connected in a later step.
+              {ridesLoading ? (
+                <p className="text-sm text-[#607a75]">
+                  Loading your bookings...
                 </p>
-              </div>
+              ) : recentRides.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#cce8df] bg-[#f7fbf9] p-4 text-sm text-[#607a75]">
+                  No bookings yet. Select a pickup, destination, and ride
+                  category to book your first TrustGO ride.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {recentRides.map((ride) => {
+                    const rideDriver = assignedDriversByRide[ride.id];
+                    return (
+                      <article
+                        key={ride.id}
+                        className="rounded-xl border border-[#e3eee9] p-4 transition hover:border-[#b8ddd0]"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-bold">
+                              {ride.ride_category || ride.ride_type}
+                            </p>
+                            <p className="font-mono text-[11px] text-[#829892]">
+                              ID: {ride.id}
+                            </p>
+                          </div>
+                          <span
+                            className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${getStatusBadgeClasses(
+                              ride.status
+                            )}`}
+                          >
+                            {getStatusLabel(ride.status)}
+                          </span>
+                        </div>
 
-              <div className="rounded-2xl border border-[#dcece5] bg-white p-5">
-                <h2 className="font-bold">Recent Rides</h2>
-                <p className="mt-3 text-sm leading-6 text-[#718c85]">
-                  Your completed and active rides will appear here once ride history is connected to Supabase.
-                </p>
-              </div>
-            </aside>
-          </div>
-        </section>
-      </div>
-    </main>
+                        <div className="mt-2.5 space-y-1 text-xs text-[#52716c]">
+                          <p className="break-words">
+                            <span className="font-semibold text-[#183b38]">
+                              From:
+                            </span>{" "}
+                            {ride.pickup_address}
+                          </p>
+                          <p className="break-words">
+                            <span className="font-semibold text-[#183b38]">
+                              To:
+                            </span>{" "}
+                            {ride.destination_address}
+                          </p>
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#eef5f2] pt-2.5 text-xs">
+                          <div className="flex flex-wrap gap-3 text-[#607a75]">
+                            <span>
+                              {ride.distance_km != null
+                                ? `${ride.distance_km} km`
+                                : "—"}
+                            </span>
+                            <span>
+                              {ride.estimated_duration_minutes != null
+                                ? `${ride.estimated_duration_minutes} min`
+                                : "—"}
+                            </span>
+                            <span className="uppercase">
+                              {ride.payment_method || "cash"} (
+                              {ride.payment_status || "pending"})
+                            </span>
+                          </div>
+                          <span className="text-sm font-extrabold text-[#078879]">
+                            {formatCurrencyPkr(
+                              ride.final_fare ?? ride.estimated_fare
+                            )}
+                          </span>
+                        </div>
+
+                        {rideDriver && (
+                          <p className="mt-2 rounded-lg bg-[#f2f9f6] px-2.5 py-1.5 text-xs text-[#315b55]">
+                            Driver: <span className="font-semibold">{rideDriver.full_name}</span>
+                            {rideDriver.vehicle_type
+                              ? ` • ${rideDriver.vehicle_type}`
+                              : ""}
+                            {rideDriver.registration_number
+                              ? ` (${rideDriver.registration_number})`
+                              : ""}
+                          </p>
+                        )}
+
+                        <p className="mt-2 text-[11px] text-[#8aa099]">
+                          Booked on{" "}
+                          {new Date(
+                            ride.requested_at || ride.created_at
+                          ).toLocaleString()}
+                        </p>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
   );
 }

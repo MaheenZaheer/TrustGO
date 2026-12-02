@@ -19,17 +19,39 @@ export default function LoginPage() {
 
     try {
       const supabase = createClient();
-      const { error: loginError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
+      const { data: loginData, error: loginError } =
+        await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
 
       if (loginError) {
         setError(loginError.message);
         return;
       }
 
-      router.replace("/");
+      let destination = "/passenger";
+      if (loginData.user) {
+        const { data: userRow } = await supabase
+          .from("users")
+          .select("role")
+          .eq("id", loginData.user.id)
+          .maybeSingle();
+
+        const resolvedRole =
+          userRow?.role ??
+          (typeof loginData.user.user_metadata?.role === "string"
+            ? loginData.user.user_metadata.role
+            : "passenger");
+
+        if (resolvedRole === "driver") {
+          destination = "/driver";
+        } else if (resolvedRole === "admin") {
+          destination = "/admin";
+        }
+      }
+
+      router.replace(destination);
       router.refresh();
     } catch {
       setError("Something went wrong. Please try again.");
