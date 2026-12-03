@@ -4,20 +4,17 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import {
-  estimateFallbackDurationMinutes,
   formatRelativeTime,
   haversineDistanceKm,
   type GeoPoint,
 } from "@/lib/geo";
 import {
   calculateFareBreakdown,
-  DEFAULT_RIDE_CATEGORIES,
   findRideCategory,
-  mergeFareConfigRows,
   PAYMENT_METHOD_LABELS,
-  type FareConfigRow,
   type PaymentMethod,
   type RideCategoryConfig,
 } from "@/lib/pricing";
@@ -48,7 +45,6 @@ const DEFAULT_LAHORE_PICKUP: MapLocation = {
 };
 
 const RADIUS_OPTIONS_KM = [3, 5, 10] as const;
-const DRIVER_STALE_MINUTES = 15;
 
 type GeoResult = {
   place_id: number;
@@ -87,11 +83,11 @@ export default function PassengerPage() {
   const [nearbyDrivers, setNearbyDrivers] = useState<NearbyDriver[]>([]);
   const [driversLoading, setDriversLoading] = useState(false);
   const [driversError, setDriversError] = useState("");
+  const nearbyRequestId = useRef(0);
 
   // Route & pricing state
-  const [categories, setCategories] = useState<RideCategoryConfig[]>(
-    DEFAULT_RIDE_CATEGORIES
-  );
+  const [categories, setCategories] = useState<RideCategoryConfig[]>([]);
+  const [pricingConfigReady, setPricingConfigReady] = useState(false);
   const [selectedCategoryName, setSelectedCategoryName] =
     useState<string>("Standard");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
@@ -101,12 +97,12 @@ export default function PassengerPage() {
   );
   const [distanceKm, setDistanceKm] = useState<number | null>(null);
   const [journeyMinutes, setJourneyMinutes] = useState<number | null>(null);
-  const [routeUsingFallback, setRouteUsingFallback] = useState(false);
 
   // Action & feedback state
   const [searching, setSearching] = useState<"pickup" | "destination" | "">("");
   const [routing, setRouting] = useState(false);
   const [booking, setBooking] = useState(false);
+  const bookingInProgress = useRef(false);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -119,13 +115,15 @@ export default function PassengerPage() {
   >({});
 
   const selectedCategory = useMemo(
-    () =>
-      findRideCategory(categories, selectedCategoryName) ?? categories[0],
+    () => findRideCategory(categories, selectedCategoryName) ?? categories[0] ?? null,
     [categories, selectedCategoryName]
   );
 
   const fareBreakdown = useMemo(
-    () => calculateFareBreakdown(selectedCategory, distanceKm),
+    () =>
+      selectedCategory
+        ? calculateFareBreakdown(selectedCategory, distanceKm)
+        : null,
     [selectedCategory, distanceKm]
   );
 
@@ -137,24 +135,19 @@ export default function PassengerPage() {
   const recentRides = useMemo(() => rides.slice(0, 5), [rides]);
 
   const driverSearchCenter = useMemo<GeoPoint>(
-    () => currentLocation ?? { lat: pickup.lat, lng: pickup.lng },
-    [currentLocation, pickup.lat, pickup.lng]
+    () => ({ lat: pickup.lat, lng: pickup.lng }),
+    [pickup.lat, pickup.lng]
   );
 
-  // Load configurable fare rates from Supabase
+  // Load validated fare rates through the server API; no client-side fallback is used.
   const loadFareConfigs = useCallback(async () => {
-    const { data, error: cfgError } = await supabase
-      .from("ride_fare_configs")
-      .select(
-        "ride_category, ride_type, pricing_mode, base_fare, rate_per_km, description, sort_order, is_active"
-      )
-      .eq("is_active", true)
-      .order("sort_order", { ascending: true });
-
-    if (!cfgError && data && data.length > 0) {
-      setCategories(mergeFareConfigRows(data as FareConfigRow[]));
-    }
-  }, [supabase]);
+    const response = await fetch("/api/rides/config", { cache: "no-store" });
+    const result = await readApiResponse<{
+      categories: RideCategoryConfig[];
+    }>(response);
+    setCategories(result.categories);
+    setPricingConfigReady(true);
+  }, []);
 
   // Fetch assigned driver details safely for rides that have a driver_id
   const loadDriverDetailsForRides = useCallback(
@@ -166,14 +159,21 @@ export default function PassengerPage() {
 
       const entries = await Promise.all(
         ridesNeedingDriver.slice(0, 5).map(async (ride) => {
-          const { data, error: rpcError } = await supabase.rpc(
-            "get_ride_driver_details",
-            { p_ride_id: ride.id }
-          );
-          if (rpcError || !data || !Array.isArray(data) || data.length === 0) {
+          try {
+            const params = new URLSearchParams({ rideId: ride.id });
+            const response = await fetch(`/api/rides/driver?${params}`, {
+              cache: "no-store",
+            });
+            const result = await readApiResponse<{
+              driver: AssignedDriverDetails | null;
+            }>(response);
+            return result.driver
+              ? ([ride.id, result.driver] as const)
+              : null;
+          } catch {
+            setError("Assigned driver details are temporarily unavailable.");
             return null;
           }
-          return [ride.id, data[0] as AssignedDriverDetails] as const;
         })
       );
 
@@ -187,63 +187,76 @@ export default function PassengerPage() {
         return next;
       });
     },
-    [supabase]
+    []
   );
 
-  // Load passenger's own booking history from Supabase
+  // Load the authenticated passenger's booking history through the server.
   const loadPassengerRides = useCallback(
-    async (passengerId: string) => {
+    async () => {
       setRidesLoading(true);
-      const { data, error: ridesError } = await supabase
-        .from("rides")
-        .select("*")
-        .eq("passenger_id", passengerId)
-        .order("created_at", { ascending: false })
-        .limit(10);
-
-      setRidesLoading(false);
-
-      if (ridesError) {
-        console.error("Could not load passenger rides:", ridesError.message);
-        return;
+      try {
+        const response = await fetch("/api/rides", { cache: "no-store" });
+        const result = await readApiResponse<{ rides: RideRecord[] }>(response);
+        const loaded = result.rides.slice(0, 10);
+        setRides(loaded);
+        void loadDriverDetailsForRides(loaded);
+      } catch (loadError) {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Your bookings could not be loaded. Please try again."
+        );
+      } finally {
+        setRidesLoading(false);
       }
-
-      const loaded = (data ?? []) as RideRecord[];
-      setRides(loaded);
-      void loadDriverDetailsForRides(loaded);
     },
-    [supabase, loadDriverDetailsForRides]
+    [loadDriverDetailsForRides]
   );
 
   // Fetch nearby available drivers within configurable radius from Supabase RPC
   const loadNearbyDrivers = useCallback(
-    async (center: GeoPoint, radiusKm: number) => {
+    async (
+      center: GeoPoint,
+      radiusKm: number,
+      rideCategory: string
+    ) => {
       if (!userId) return;
+      const requestId = ++nearbyRequestId.current;
       setDriversLoading(true);
       setDriversError("");
 
-      const { data, error: rpcError } = await supabase.rpc(
-        "get_nearby_available_drivers",
-        {
-          p_lat: center.lat,
-          p_lng: center.lng,
-          p_radius_km: radiusKm,
-          p_stale_minutes: DRIVER_STALE_MINUTES,
-        }
-      );
-
-      setDriversLoading(false);
-
-      if (rpcError) {
-        setDriversError(
-          `Could not fetch nearby drivers: ${rpcError.message}`
+      try {
+        const params = new URLSearchParams({
+          lat: String(center.lat),
+          lng: String(center.lng),
+          radiusKm: String(radiusKm),
+          rideCategory,
+        });
+        const response = await fetch(`/api/rides/nearby?${params}`, {
+          cache: "no-store",
+        });
+        const result = await readApiResponse<{ drivers: NearbyDriver[] }>(
+          response
         );
-        return;
-      }
 
-      setNearbyDrivers((data ?? []) as NearbyDriver[]);
+        if (requestId !== nearbyRequestId.current) return;
+        setNearbyDrivers(result.drivers);
+      } catch (rpcError) {
+        if (requestId === nearbyRequestId.current) {
+          setNearbyDrivers([]);
+          setDriversError(
+            rpcError instanceof Error
+              ? rpcError.message
+              : "Could not fetch nearby drivers. Please try again."
+          );
+        }
+      } finally {
+        if (requestId === nearbyRequestId.current) {
+          setDriversLoading(false);
+        }
+      }
     },
-    [supabase, userId]
+    [userId]
   );
 
   // Reverse geocode coordinates into a readable address via OpenStreetMap Nominatim
@@ -345,7 +358,20 @@ export default function PassengerPage() {
 
       setUserId(data.user.id);
       setUserEmail(data.user.email ?? "");
-      await Promise.all([loadFareConfigs(), loadPassengerRides(data.user.id)]);
+      try {
+        await Promise.all([
+          loadFareConfigs(),
+          loadPassengerRides(),
+        ]);
+      } catch (initError) {
+        if (active) {
+          setError(
+            initError instanceof Error
+              ? initError.message
+              : "Could not initialize passenger booking."
+          );
+        }
+      }
     }
 
     void initialise();
@@ -374,10 +400,14 @@ export default function PassengerPage() {
 
   // Fetch nearby drivers + subscribe to Realtime driver location updates + periodic refresh
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !selectedCategory) return;
 
     const initialTimer = window.setTimeout(() => {
-      void loadNearbyDrivers(driverSearchCenter, searchRadiusKm);
+      void loadNearbyDrivers(
+        driverSearchCenter,
+        searchRadiusKm,
+        selectedCategory.rideCategory
+      );
     }, 0);
 
     const channel = supabase
@@ -390,21 +420,37 @@ export default function PassengerPage() {
           table: "driver_locations",
         },
         () => {
-          void loadNearbyDrivers(driverSearchCenter, searchRadiusKm);
+          void loadNearbyDrivers(
+            driverSearchCenter,
+            searchRadiusKm,
+            selectedCategory.rideCategory
+          );
         }
       )
       .subscribe();
 
     const interval = window.setInterval(() => {
-      void loadNearbyDrivers(driverSearchCenter, searchRadiusKm);
+      void loadNearbyDrivers(
+        driverSearchCenter,
+        searchRadiusKm,
+        selectedCategory.rideCategory
+      );
     }, 15000);
 
     return () => {
+      nearbyRequestId.current += 1;
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
       void supabase.removeChannel(channel);
     };
-  }, [supabase, userId, driverSearchCenter, searchRadiusKm, loadNearbyDrivers]);
+  }, [
+    supabase,
+    userId,
+    driverSearchCenter,
+    searchRadiusKm,
+    selectedCategory,
+    loadNearbyDrivers,
+  ]);
 
   // Subscribe to Realtime updates for this passenger's bookings
   useEffect(() => {
@@ -423,7 +469,7 @@ export default function PassengerPage() {
         (payload) => {
           const updatedRow = payload.new as RideRecord | undefined;
           if (!updatedRow || !updatedRow.id) {
-            void loadPassengerRides(userId);
+            void loadPassengerRides();
             return;
           }
 
@@ -554,17 +600,18 @@ export default function PassengerPage() {
 
   // Compute road route, distance (km), and duration whenever pickup or destination changes
   useEffect(() => {
-    if (!destination) {
-      return;
-    }
+    if (!destination) return;
 
     const selectedDestination = destination;
     let cancelled = false;
+    const controller = new AbortController();
 
     async function loadRoute() {
       setRouting(true);
       setError("");
-      setRouteUsingFallback(false);
+      setDistanceKm(null);
+      setJourneyMinutes(null);
+      setRouteCoordinates([]);
 
       try {
         const url =
@@ -573,7 +620,7 @@ export default function PassengerPage() {
           `${selectedDestination.lng},${selectedDestination.lat}` +
           "?overview=full&geometries=geojson";
 
-        const response = await fetch(url);
+        const response = await fetch(url, { signal: controller.signal });
         if (!response.ok) {
           throw new Error("OSRM route service unavailable.");
         }
@@ -586,7 +633,12 @@ export default function PassengerPage() {
           }>;
         };
         const route = result.routes?.[0];
-        if (!route) {
+        if (
+          !route ||
+          !Number.isFinite(route.distance) ||
+          route.distance <= 0 ||
+          !route.geometry?.coordinates?.length
+        ) {
           throw new Error("No driving route was found.");
         }
 
@@ -601,22 +653,7 @@ export default function PassengerPage() {
         setJourneyMinutes(Math.max(1, Math.ceil(route.duration / 60)));
       } catch {
         if (cancelled) return;
-        const straightKm = haversineDistanceKm(
-          pickup.lat,
-          pickup.lng,
-          selectedDestination.lat,
-          selectedDestination.lng
-        );
-        const estimatedRoadKm = Number(
-          Math.max(0.1, straightKm * 1.25).toFixed(2)
-        );
-        setRouteCoordinates([
-          [pickup.lat, pickup.lng],
-          [selectedDestination.lat, selectedDestination.lng],
-        ]);
-        setDistanceKm(estimatedRoadKm);
-        setJourneyMinutes(estimateFallbackDurationMinutes(estimatedRoadKm));
-        setRouteUsingFallback(true);
+        setError("Could not calculate the road route. Please try again.");
       } finally {
         if (!cancelled) {
           setRouting(false);
@@ -628,11 +665,13 @@ export default function PassengerPage() {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [pickup, destination]);
 
   // Save booking through trusted backend endpoint (verified & persisted in Supabase)
   async function handleBooking() {
+    if (bookingInProgress.current) return;
     setError("");
     setMessage("");
 
@@ -647,7 +686,16 @@ export default function PassengerPage() {
     }
 
     if (routing || distanceKm === null) {
-      setError("Please wait for the route distance and fare to finish loading.");
+      setError("A road route is required before booking. Please try again.");
+      return;
+    }
+
+    if (!pricingConfigReady) {
+      setError("Current fare configuration is unavailable. Please try again later.");
+      return;
+    }
+    if (!selectedCategory) {
+      setError("Current ride pricing is unavailable. Please try again later.");
       return;
     }
 
@@ -662,6 +710,7 @@ export default function PassengerPage() {
       return;
     }
 
+    bookingInProgress.current = true;
     setBooking(true);
 
     try {
@@ -676,24 +725,35 @@ export default function PassengerPage() {
         }),
       });
 
-      const payload = (await response.json().catch(() => ({}))) as {
-        booking?: RideRecord;
-        error?: string;
-      };
-
-      if (!response.ok || !payload.booking) {
-        throw new Error(
-          payload.error || "Booking could not be saved in Supabase."
+      const payload = await readApiResponse<{ booking: RideRecord }>(response);
+      const confirmed = payload.booking;
+      if (confirmed.distance_km !== null) {
+        setDistanceKm(confirmed.distance_km);
+      }
+      if (confirmed.estimated_duration_minutes !== null) {
+        setJourneyMinutes(confirmed.estimated_duration_minutes);
+      }
+      if (confirmed.base_fare !== null) {
+        setCategories((prev) =>
+          prev.map((category) =>
+            category.rideCategory === confirmed.ride_category
+              ? {
+                  ...category,
+                  baseFare: confirmed.base_fare ?? category.baseFare,
+                  ratePerKm: confirmed.rate_per_km,
+                }
+              : category
+          )
         );
       }
-
-      const confirmed = payload.booking;
       setRides((prev) => [
         confirmed,
         ...prev.filter((item) => item.id !== confirmed.id),
       ]);
       setMessage(
-        `Ride booked and confirmed in Supabase! Booking ID: ${confirmed.id}`
+        `Ride booked. Final estimated fare: ${formatCurrencyPkr(
+          confirmed.final_fare ?? confirmed.estimated_fare
+        )}. Booking ID: ${confirmed.id}`
       );
     } catch (err) {
       setError(
@@ -702,6 +762,7 @@ export default function PassengerPage() {
           : "Booking failed. Please try again."
       );
     } finally {
+      bookingInProgress.current = false;
       setBooking(false);
     }
   }
@@ -712,25 +773,14 @@ export default function PassengerPage() {
     setCancellingId(rideId);
 
     try {
-      const { data, error: cancelError } = await supabase
-        .from("rides")
-        .update({
-          status: "cancelled",
-          cancellation_reason: "Cancelled by passenger",
-        })
-        .eq("id", rideId)
-        .eq("passenger_id", userId)
-        .in("status", ["pending", "accepted"])
-        .select("*")
-        .single();
-
-      if (cancelError || !data) {
-        throw new Error(
-          cancelError?.message || "Could not cancel this ride."
-        );
-      }
-
-      const updated = data as RideRecord;
+      const response = await fetch("/api/rides/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId }),
+      });
+      const { booking: updated } = await readApiResponse<{
+        booking: RideRecord;
+      }>(response);
       setRides((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
@@ -748,7 +798,7 @@ export default function PassengerPage() {
     setError("");
     const { error: logoutError } = await supabase.auth.signOut();
     if (logoutError) {
-      setError(logoutError.message);
+      setError("Could not sign out. Please try again.");
       return;
     }
     router.replace("/login");
@@ -822,7 +872,7 @@ export default function PassengerPage() {
               Book your ride
             </h1>
             <p className="mt-1 text-sm text-[#607a75]">
-              View nearby online drivers in real time, compare fixed and dynamic fares, and track your booking live.
+              View nearby online drivers in real time, compare distance-based fares, and track your booking live.
             </p>
           </div>
 
@@ -1184,15 +1234,20 @@ export default function PassengerPage() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-bold">2. Choose your ride</h2>
                 <span className="text-xs text-[#718c85]">
-                  Only Premium & AC scale by distance
+                  All rides are priced by distance
                 </span>
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
+                {categories.length === 0 && (
+                  <p className="rounded-xl bg-[#f7fbf9] p-4 text-sm text-[#607a75]">
+                    Ride pricing is unavailable until valid fare configuration is loaded.
+                  </p>
+                )}
                 {categories.map((option) => {
                   const preview = calculateFareBreakdown(option, distanceKm);
                   const isSelected =
-                    selectedCategory.rideCategory === option.rideCategory;
+                    selectedCategory?.rideCategory === option.rideCategory;
 
                   return (
                     <button
@@ -1208,13 +1263,9 @@ export default function PassengerPage() {
                       <div className="flex items-start justify-between gap-2">
                         <span className="text-2xl">{option.icon}</span>
                         <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                            option.pricingMode === "dynamic"
-                              ? "bg-amber-50 text-amber-800"
-                              : "bg-[#e0f2eb] text-[#078879]"
-                          }`}
+                          className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-[11px] font-semibold text-[#078879]"
                         >
-                          {option.badge}
+                          {formatCurrencyPkr(option.ratePerKm)} / km
                         </span>
                       </div>
 
@@ -1226,12 +1277,21 @@ export default function PassengerPage() {
                         {option.description}
                       </p>
 
+                      <p className="mt-2 text-xs font-semibold text-[#52716c]">
+                        Base fare: {formatCurrencyPkr(option.baseFare)}
+                      </p>
+                      <p className="mt-1 text-xs font-semibold text-[#52716c]">
+                        Rate: {formatCurrencyPkr(option.ratePerKm)} per km
+                      </p>
                       <p className="mt-2 text-sm font-extrabold text-[#078879]">
-                        {option.pricingMode === "fixed"
-                          ? `${formatCurrencyPkr(option.baseFare)} (Fixed)`
-                          : distanceKm !== null
-                          ? formatCurrencyPkr(preview.finalFare)
-                          : `PKR ${option.baseFare} + PKR ${option.ratePerKm}/km`}
+                        Estimated total:{" "}
+                        {distanceKm === null
+                          ? "Select a destination"
+                          : formatCurrencyPkr(preview.finalFare)}
+                      </p>
+                      <p className="mt-1 text-xs text-[#718c85]">
+                        Estimated distance:{" "}
+                        {distanceKm === null ? "—" : `${distanceKm} km`}
                       </p>
                     </button>
                   );
@@ -1248,6 +1308,10 @@ export default function PassengerPage() {
               {routing ? (
                 <div className="rounded-xl bg-[#f7fbf9] p-4 text-sm text-[#52716c]">
                   Calculating road distance and travel duration...
+                </div>
+              ) : !fareBreakdown ? (
+                <div className="rounded-xl bg-[#f7fbf9] p-4 text-sm text-[#52716c]">
+                  Ride pricing is unavailable until valid fare configuration is loaded.
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -1268,18 +1332,12 @@ export default function PassengerPage() {
                     </div>
                   </div>
 
-                  {routeUsingFallback && (
-                    <p className="text-xs text-amber-700">
-                      Road routing server was busy; showing estimated road distance.
-                    </p>
-                  )}
-
                   {/* Explicit Fare Breakdown */}
                   <div className="space-y-2 rounded-xl border border-[#e3eee9] bg-[#fbfdfc] p-4 text-sm">
                     <div className="flex justify-between">
                       <span className="text-[#607a75]">Selected category</span>
                       <span className="font-semibold">
-                        {fareBreakdown.rideCategory} ({fareBreakdown.pricingMode === "dynamic" ? "Dynamic" : "Fixed"})
+                        {fareBreakdown.rideCategory} (Distance-based)
                       </span>
                     </div>
 
@@ -1292,14 +1350,10 @@ export default function PassengerPage() {
 
                     <div className="flex justify-between">
                       <span className="text-[#607a75]">
-                        {fareBreakdown.pricingMode === "dynamic"
-                          ? `Distance fare (${fareBreakdown.distanceKm} km × PKR ${fareBreakdown.ratePerKm}/km)`
-                          : "Distance adjustment"}
+                        {`Distance fare (${fareBreakdown.distanceKm} km × PKR ${fareBreakdown.ratePerKm}/km)`}
                       </span>
                       <span className="font-semibold">
-                        {fareBreakdown.pricingMode === "dynamic"
-                          ? formatCurrencyPkr(fareBreakdown.additionalFare)
-                          : "Fixed (PKR 0)"}
+                        {formatCurrencyPkr(fareBreakdown.additionalFare)}
                       </span>
                     </div>
 
@@ -1308,9 +1362,8 @@ export default function PassengerPage() {
                         Final Fare
                       </span>
                       <span className="text-xl font-extrabold text-[#078879]">
-                        {fareBreakdown.pricingMode === "dynamic" &&
-                        distanceKm === null
-                          ? `From ${formatCurrencyPkr(fareBreakdown.baseFare)}`
+                        {distanceKm === null
+                          ? "Select a destination"
                           : formatCurrencyPkr(fareBreakdown.finalFare)}
                       </span>
                     </div>
@@ -1347,6 +1400,8 @@ export default function PassengerPage() {
                 disabled={
                   booking ||
                   routing ||
+                  !pricingConfigReady ||
+                  !selectedCategory ||
                   !userId ||
                   !destination ||
                   distanceKm === null
@@ -1451,9 +1506,15 @@ export default function PassengerPage() {
                   <button
                     type="button"
                     onClick={() =>
-                      void loadNearbyDrivers(driverSearchCenter, searchRadiusKm)
+                      selectedCategory &&
+                      void loadNearbyDrivers(
+                        driverSearchCenter,
+                        searchRadiusKm,
+                        selectedCategory.rideCategory
+                      )
                     }
-                    className="text-xs font-semibold text-[#078879] hover:underline"
+                    disabled={driversLoading || !selectedCategory}
+                    className="text-xs font-semibold text-[#078879] hover:underline disabled:opacity-50"
                   >
                     Refresh drivers
                   </button>
@@ -1465,10 +1526,12 @@ export default function PassengerPage() {
                   </p>
                 ) : nearbyDrivers.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[#cce8df] bg-[#f7fbf9] p-4 text-xs leading-5 text-[#607a75]">
-                    No online drivers with a recent GPS update were found within{" "}
+                    {selectedCategory?.rideCategory === "Women Driver"
+                      ? "No verified female drivers with a recent GPS update are available within "
+                      : "No online drivers with a recent GPS update were found within "}
                     <span className="font-semibold">{searchRadiusKm} km</span>.
-                    You can increase the search radius above or still submit a
-                    ride request for incoming drivers.
+                    You can increase the search radius or submit a ride request;
+                    only an eligible driver can accept a Women Driver booking.
                   </div>
                 ) : (
                   <div className="grid gap-2.5 sm:grid-cols-2">
@@ -1590,6 +1653,10 @@ export default function PassengerPage() {
                             <span className="uppercase">
                               {ride.payment_method || "cash"} (
                               {ride.payment_status || "pending"})
+                            </span>
+                            <span>
+                              {formatCurrencyPkr(ride.base_fare)} +{" "}
+                              {formatCurrencyPkr(ride.rate_per_km)}/km
                             </span>
                           </div>
                           <span className="text-sm font-extrabold text-[#078879]">

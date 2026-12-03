@@ -21,23 +21,41 @@ WHERE ride_category IS NULL;
 -- Normalize any legacy 'requested' status rows to 'pending'
 DO $$
 DECLARE
+  v_data_type text;
   v_udt_name text;
+  v_udt_schema text;
   v_constraint record;
 BEGIN
-  SELECT c.udt_name
-  INTO v_udt_name
+  SELECT c.data_type, c.udt_name, c.udt_schema
+  INTO v_data_type, v_udt_name, v_udt_schema
   FROM information_schema.columns c
   WHERE c.table_schema = 'public'
     AND c.table_name = 'rides'
     AND c.column_name = 'status';
 
-  IF v_udt_name IS NOT NULL AND v_udt_name NOT IN ('text', 'varchar', 'bpchar') THEN
-    -- Status uses a PostgreSQL ENUM type: ensure all lifecycle values exist
-    EXECUTE format('ALTER TYPE public.%I ADD VALUE IF NOT EXISTS %L', v_udt_name, 'pending');
-    EXECUTE format('ALTER TYPE public.%I ADD VALUE IF NOT EXISTS %L', v_udt_name, 'accepted');
-    EXECUTE format('ALTER TYPE public.%I ADD VALUE IF NOT EXISTS %L', v_udt_name, 'ongoing');
-    EXECUTE format('ALTER TYPE public.%I ADD VALUE IF NOT EXISTS %L', v_udt_name, 'completed');
-    EXECUTE format('ALTER TYPE public.%I ADD VALUE IF NOT EXISTS %L', v_udt_name, 'cancelled');
+  IF v_data_type IS NULL THEN
+    RAISE EXCEPTION 'Expected public.rides.status before applying ride status rules.';
+  ELSIF v_data_type = 'USER-DEFINED' THEN
+    IF EXISTS (
+      SELECT required.value
+      FROM unnest(ARRAY['pending', 'accepted', 'ongoing', 'completed', 'cancelled'])
+        AS required(value)
+      WHERE NOT EXISTS (
+        SELECT 1
+        FROM pg_type t
+        JOIN pg_namespace n ON n.oid = t.typnamespace
+        JOIN pg_enum e ON e.enumtypid = t.oid
+        WHERE n.nspname = v_udt_schema
+          AND t.typname = v_udt_name
+          AND e.enumlabel = required.value
+      )
+    ) THEN
+      RAISE EXCEPTION
+        'Ride status enum values are missing. Run and commit 000_ride_status_enum_values.sql before this migration.';
+    END IF;
+    UPDATE public.rides
+    SET status = 'pending'
+    WHERE status::text = 'requested';
   ELSE
     -- Status is text/varchar: replace any existing status check constraint cleanly
     FOR v_constraint IN
@@ -204,7 +222,7 @@ CREATE OR REPLACE FUNCTION public.enforce_ride_booking_rules()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
   v_auth_uid uuid := auth.uid();
@@ -322,7 +340,7 @@ CREATE OR REPLACE FUNCTION public.enforce_ride_update_rules()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 DECLARE
   v_auth_uid uuid := auth.uid();
@@ -453,7 +471,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
   SELECT
     u.id AS driver_id,
@@ -506,7 +524,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
   SELECT
     u.id AS driver_id,
@@ -542,7 +560,7 @@ RETURNS TABLE (
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
   SELECT
     u.id AS passenger_id,
@@ -598,7 +616,7 @@ CREATE OR REPLACE FUNCTION public.prevent_user_privilege_escalation()
 RETURNS trigger
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = pg_catalog, public
 AS $$
 BEGIN
   IF auth.uid() IS NOT NULL AND auth.uid() = OLD.id THEN

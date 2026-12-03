@@ -1,4 +1,4 @@
-export type PricingMode = "fixed" | "dynamic";
+export type PricingMode = "dynamic";
 
 export type PaymentMethod = "cash" | "card" | "wallet";
 
@@ -24,7 +24,7 @@ export type RideCategoryConfig = {
 export type FareConfigRow = {
   ride_category: string;
   ride_type: string;
-  pricing_mode: PricingMode;
+  pricing_mode: string;
   base_fare: number | string;
   rate_per_km: number | string;
   description: string | null;
@@ -44,32 +44,27 @@ export type FareBreakdown = {
   finalFare: number;
 };
 
-/**
- * Configurable TrustGO ride category pricing definitions.
- * IMPORTANT: Only Premium and AC use dynamic distance-based pricing.
- * Standard, Women Driver, and preserved existing categories use fixed fares.
- */
 export const DEFAULT_RIDE_CATEGORIES: RideCategoryConfig[] = [
   {
     rideCategory: "Standard",
     rideType: "Standard",
-    pricingMode: "fixed",
-    baseFare: 300,
-    ratePerKm: 0,
+    pricingMode: "dynamic",
+    baseFare: 100,
+    ratePerKm: 35,
     icon: "🚘",
-    description: "Fixed fare everyday ride with a verified TrustGO driver",
-    badge: "Fixed fare",
+    description: "Affordable everyday ride.",
+    badge: "PKR 35 / km",
     sortOrder: 1,
   },
   {
     rideCategory: "Women Driver",
     rideType: "Women Driver",
-    pricingMode: "fixed",
-    baseFare: 380,
-    ratePerKm: 0,
+    pricingMode: "dynamic",
+    baseFare: 100,
+    ratePerKm: 35,
     icon: "👩",
-    description: "Fixed fare ride with a verified female driver",
-    badge: "Fixed fare",
+    description: "Ride with a verified female driver.",
+    badge: "PKR 35 / km",
     sortOrder: 2,
   },
   {
@@ -79,99 +74,82 @@ export const DEFAULT_RIDE_CATEGORIES: RideCategoryConfig[] = [
     baseFare: 250,
     ratePerKm: 60,
     icon: "✨",
-    description: "Dynamic distance pricing with elevated comfort vehicles",
-    badge: "Dynamic / km",
+    description: "Higher-quality and more comfortable vehicle.",
+    badge: "PKR 60 / km",
     sortOrder: 3,
-  },
-  {
-    rideCategory: "AC",
-    rideType: "AC",
-    pricingMode: "dynamic",
-    baseFare: 200,
-    ratePerKm: 50,
-    icon: "❄️",
-    description: "Dynamic distance pricing with guaranteed air-conditioned cabin",
-    badge: "Dynamic / km",
-    sortOrder: 4,
-  },
-  {
-    rideCategory: "Comfort",
-    rideType: "Comfort",
-    pricingMode: "fixed",
-    baseFare: 450,
-    ratePerKm: 0,
-    icon: "🚙",
-    description: "Preserved fixed fare spacious sedan option",
-    badge: "Fixed fare",
-    sortOrder: 5,
   },
   {
     rideCategory: "SUV",
     rideType: "SUV",
-    pricingMode: "fixed",
-    baseFare: 650,
-    ratePerKm: 0,
+    pricingMode: "dynamic",
+    baseFare: 500,
+    ratePerKm: 80,
     icon: "🚗",
-    description: "Preserved fixed fare SUV option for group travel",
-    badge: "Fixed fare",
-    sortOrder: 6,
+    description: "Spacious vehicle for groups and extra luggage.",
+    badge: "PKR 80 / km",
+    sortOrder: 4,
   },
 ];
 
-const CATEGORY_ICONS: Record<string, string> = {
-  Standard: "🚘",
-  "Women Driver": "👩",
-  Premium: "✨",
-  AC: "❄️",
-  Comfort: "🚙",
-  SUV: "🚗",
-};
+const CATEGORY_ICONS: Record<string, string> = Object.fromEntries(
+  DEFAULT_RIDE_CATEGORIES.map(({ rideCategory, icon }) => [rideCategory, icon])
+);
 
-/**
- * Only explicit "Premium" and "AC" categories can ever use dynamic distance pricing.
- */
 export function isDynamicCategory(categoryName: string): boolean {
-  const normalized = categoryName.trim().toLowerCase();
-  return normalized === "premium" || normalized === "ac";
+  return DEFAULT_RIDE_CATEGORIES.some(
+    ({ rideCategory }) =>
+      rideCategory.toLowerCase() === categoryName.trim().toLowerCase()
+  );
 }
 
 export function mergeFareConfigRows(
   rows: FareConfigRow[] | null | undefined
 ): RideCategoryConfig[] {
-  if (!rows || rows.length === 0) {
-    return DEFAULT_RIDE_CATEGORIES;
+  if (!rows) {
+    throw new Error("Fare configuration could not be loaded.");
   }
 
-  const defaultsByName = new Map(
-    DEFAULT_RIDE_CATEGORIES.map((item) => [item.rideCategory, item])
-  );
+  const activeRows = new Map<string, FareConfigRow>();
+  for (const row of rows.filter((item) => item.is_active)) {
+    const key = row.ride_category.trim().toLowerCase();
+    if (activeRows.has(key)) {
+      throw new Error(`Duplicate active fare configuration for ${row.ride_category}.`);
+    }
+    activeRows.set(key, row);
+  }
 
-  const merged = rows
-    .filter((row) => row.is_active)
-    .map((row): RideCategoryConfig => {
-      const fallback = defaultsByName.get(row.ride_category);
-      const allowDynamic = isDynamicCategory(row.ride_category);
-      const pricingMode: PricingMode =
-        allowDynamic && row.pricing_mode === "dynamic" ? "dynamic" : "fixed";
-      const baseFare = Number(row.base_fare);
-      const ratePerKm =
-        pricingMode === "dynamic" ? Number(row.rate_per_km) : 0;
+  return DEFAULT_RIDE_CATEGORIES.map((defaults) => {
+    const row = activeRows.get(defaults.rideCategory.toLowerCase());
+    if (!row) {
+      throw new Error(
+        `The active fare configuration for ${defaults.rideCategory} is missing.`
+      );
+    }
 
-      return {
-        rideCategory: row.ride_category,
-        rideType: row.ride_type || row.ride_category,
-        pricingMode,
-        baseFare: Number.isFinite(baseFare) && baseFare >= 0 ? baseFare : fallback?.baseFare ?? 300,
-        ratePerKm: Number.isFinite(ratePerKm) && ratePerKm >= 0 ? ratePerKm : fallback?.ratePerKm ?? 0,
-        icon: CATEGORY_ICONS[row.ride_category] ?? "🚘",
-        description: row.description || fallback?.description || "TrustGO ride option",
-        badge: pricingMode === "dynamic" ? "Dynamic / km" : "Fixed fare",
-        sortOrder: row.sort_order ?? fallback?.sortOrder ?? 99,
-      };
-    })
-    .sort((a, b) => a.sortOrder - b.sortOrder);
+    const baseFare = Number(row.base_fare);
+    const ratePerKm = Number(row.rate_per_km);
+    if (
+      row.ride_type !== defaults.rideType ||
+      row.pricing_mode !== "dynamic" ||
+      !Number.isFinite(baseFare) ||
+      baseFare !== defaults.baseFare ||
+      !Number.isFinite(ratePerKm) ||
+      ratePerKm !== defaults.ratePerKm
+    ) {
+      throw new Error(
+        `The fare configuration for ${defaults.rideCategory} is invalid.`
+      );
+    }
 
-  return merged.length > 0 ? merged : DEFAULT_RIDE_CATEGORIES;
+    return {
+      ...defaults,
+      baseFare,
+      ratePerKm,
+      badge: `PKR ${ratePerKm} / km`,
+      sortOrder: row.sort_order ?? defaults.sortOrder,
+      icon: CATEGORY_ICONS[defaults.rideCategory],
+    };
+  }).sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
 export function findRideCategory(
@@ -184,53 +162,42 @@ export function findRideCategory(
   );
 }
 
-/**
- * Authoritative fare calculation shared by UI and API.
- * - Premium & AC: Final Fare = Base Fare + (Distance * Rate Per KM)
- * - Standard, Women Driver, Comfort, SUV, and any other category: Fixed Base Fare
- */
 export function calculateFareBreakdown(
   config: RideCategoryConfig,
   distanceKm: number | null
 ): FareBreakdown {
-  const safeDistance =
-    distanceKm !== null && Number.isFinite(distanceKm) && distanceKm > 0
-      ? Number(distanceKm.toFixed(2))
-      : 0;
-
-  const dynamic =
-    isDynamicCategory(config.rideCategory) && config.pricingMode === "dynamic";
-
-  if (dynamic) {
-    const distanceCharge = Number((safeDistance * config.ratePerKm).toFixed(2));
-    const additionalFare = distanceCharge;
-    const finalFare = Number((config.baseFare + additionalFare).toFixed(2));
-
-    return {
-      rideCategory: config.rideCategory,
-      rideType: config.rideType,
-      pricingMode: "dynamic",
-      baseFare: Number(config.baseFare.toFixed(2)),
-      ratePerKm: Number(config.ratePerKm.toFixed(2)),
-      distanceKm: safeDistance,
-      distanceCharge,
-      additionalFare,
-      finalFare,
-    };
+  if (
+    config.pricingMode !== "dynamic" ||
+    !Number.isFinite(config.baseFare) ||
+    config.baseFare < 0 ||
+    !Number.isFinite(config.ratePerKm) ||
+    config.ratePerKm < 0
+  ) {
+    throw new Error("Ride pricing configuration is invalid.");
+  }
+  if (
+    distanceKm !== null &&
+    (!Number.isFinite(distanceKm) || distanceKm <= 0)
+  ) {
+    throw new Error("Route distance must be a positive number.");
   }
 
-  const fixedFare = Number(config.baseFare.toFixed(2));
+  const safeDistance = distanceKm === null ? 0 : Number(distanceKm.toFixed(2));
+  const baseFare = Number(config.baseFare.toFixed(2));
+  const ratePerKm = Number(config.ratePerKm.toFixed(2));
+  const distanceCharge = Number((safeDistance * ratePerKm).toFixed(2));
+  const finalFare = Number((baseFare + distanceCharge).toFixed(2));
 
   return {
     rideCategory: config.rideCategory,
     rideType: config.rideType,
-    pricingMode: "fixed",
-    baseFare: fixedFare,
-    ratePerKm: 0,
+    pricingMode: "dynamic",
+    baseFare,
+    ratePerKm,
     distanceKm: safeDistance,
-    distanceCharge: 0,
-    additionalFare: 0,
-    finalFare: fixedFare,
+    distanceCharge,
+    additionalFare: distanceCharge,
+    finalFare,
   };
 }
 

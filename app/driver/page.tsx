@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import { formatRelativeTime } from "@/lib/geo";
 import {
@@ -20,6 +21,7 @@ type DriverProfile = {
   phone: string;
   role: string;
   gender: string | null;
+  gender_verified: boolean;
   is_active: boolean;
 };
 
@@ -59,21 +61,27 @@ export default function DriverDashboardPage() {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
     null
   );
+  const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
   const [gpsStatus, setGpsStatus] = useState("");
   const watchIdRef = useRef<number | null>(null);
 
-  // Vehicle & profile form fields
-  const [genderInput, setGenderInput] = useState("female");
-  const [vehicleType, setVehicleType] = useState("AC");
+  // Vehicle form fields
+  const [vehicleType, setVehicleType] = useState("Standard");
   const [vehicleMake, setVehicleMake] = useState("");
   const [vehicleModel, setVehicleModel] = useState("");
   const [vehicleColor, setVehicleColor] = useState("");
   const [vehiclePlate, setVehiclePlate] = useState("");
   const [savingSetup, setSavingSetup] = useState(false);
+  const [genderInput, setGenderInput] = useState("");
 
   // Rides state
   const [pendingRides, setPendingRides] = useState<RideRecord[]>([]);
   const [myRides, setMyRides] = useState<RideRecord[]>([]);
+  const [earnings, setEarnings] = useState<{
+    completed_rides: number;
+    paid_rides: number;
+    total_paid_fares: number | string;
+  } | null>(null);
   const [passengerDetailsByRide, setPassengerDetailsByRide] = useState<
     Record<string, AssignedPassengerDetails>
   >({});
@@ -98,14 +106,22 @@ export default function DriverDashboardPage() {
 
       const entries = await Promise.all(
         activeOrRecent.map(async (ride) => {
-          const { data, error: rpcError } = await supabase.rpc(
-            "get_ride_passenger_details",
-            { p_ride_id: ride.id }
-          );
-          if (rpcError || !data || !Array.isArray(data) || data.length === 0) {
+          try {
+            const params = new URLSearchParams({ rideId: ride.id });
+            const response = await fetch(
+              `/api/driver/rides/passenger?${params}`,
+              { cache: "no-store" }
+            );
+            const result = await readApiResponse<{
+              passenger: AssignedPassengerDetails | null;
+            }>(response);
+            return result.passenger
+              ? ([ride.id, result.passenger] as const)
+              : null;
+          } catch {
+            setError("Passenger details are temporarily unavailable.");
             return null;
           }
-          return [ride.id, data[0] as AssignedPassengerDetails] as const;
         })
       );
 
@@ -117,76 +133,79 @@ export default function DriverDashboardPage() {
         return next;
       });
     },
-    [supabase]
+    []
   );
 
   const loadDriverRides = useCallback(
-    async (driverId: string) => {
-      const [pendingRes, assignedRes] = await Promise.all([
-        supabase
-          .from("rides")
-          .select("*")
-          .eq("status", "pending")
-          .is("driver_id", null)
-          .order("created_at", { ascending: false })
-          .limit(20),
-        supabase
-          .from("rides")
-          .select("*")
-          .eq("driver_id", driverId)
-          .order("created_at", { ascending: false })
-          .limit(15),
-      ]);
-
-      if (!pendingRes.error && pendingRes.data) {
-        setPendingRides(pendingRes.data as RideRecord[]);
-      }
-
-      if (!assignedRes.error && assignedRes.data) {
-        const assignedList = assignedRes.data as RideRecord[];
+    async () => {
+      try {
+        const response = await fetch("/api/driver/rides", {
+          cache: "no-store",
+        });
+        const result = await readApiResponse<{
+          pendingRides: RideRecord[];
+          myRides: RideRecord[];
+          earnings: {
+            completed_rides: number;
+            paid_rides: number;
+            total_paid_fares: number | string;
+          } | null;
+        }>(response);
+        setPendingRides(result.pendingRides);
+        const assignedList = result.myRides;
         setMyRides(assignedList);
+        setEarnings(result.earnings);
         void loadPassengerDetails(assignedList);
+      } catch (loadError) {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Driver bookings could not be loaded. Please try again."
+        );
       }
     },
-    [supabase, loadPassengerDetails]
+    [loadPassengerDetails]
   );
 
   // Upsert driver GPS location to Supabase
   const publishLocation = useCallback(
     async (
-      driverId: string,
-      lat: number,
-      lng: number,
+      lat: number | null,
+      lng: number | null,
       online: boolean,
       available: boolean
     ) => {
-      const nowIso = new Date().toISOString();
-      const { data, error: upsertError } = await supabase
-        .from("driver_locations")
-        .upsert(
-          {
-            driver_id: driverId,
-            latitude: lat,
-            longitude: lng,
-            is_online: online,
-            is_available: available,
-            updated_at: nowIso,
-          },
-          { onConflict: "driver_id" }
-        )
-        .select("*")
-        .single();
+      try {
+        const response = await fetch("/api/driver/location", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(lat !== null && lng !== null ? { lat, lng } : {}),
+            online,
+            available,
+          }),
+        });
+        const result = await readApiResponse<{
+          location: DriverLocationRecord | null;
+        }>(response);
 
-      if (upsertError) {
-        setError(`Could not update GPS location: ${upsertError.message}`);
+        if (result.location) {
+          setLocationRow(result.location);
+        }
+        if (lat !== null && lng !== null) {
+          setGpsStatus(`GPS synced (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+        }
+        return true;
+      } catch (locationError) {
+        setError(
+          locationError instanceof Error
+            ? locationError.message
+            : "Your driver location could not be updated."
+        );
         return false;
       }
-
-      setLocationRow(data as DriverLocationRecord);
-      setGpsStatus(`GPS synced (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-      return true;
     },
-    [supabase]
+    []
   );
 
   // Initialize authenticated driver profile, vehicle, and location
@@ -206,65 +225,61 @@ export default function DriverDashboardPage() {
       const uid = authData.user.id;
       setUserId(uid);
 
-      const { data: userRow, error: userErr } = await supabase
-        .from("users")
-        .select("id, full_name, email, phone, role, gender, is_active")
-        .eq("id", uid)
-        .maybeSingle();
+      try {
+        const response = await fetch("/api/driver/profile", {
+          cache: "no-store",
+        });
+        const dashboard = await readApiResponse<{
+          profile: DriverProfile;
+          vehicle: VehicleRecord | null;
+          location: DriverLocationRecord | null;
+        }>(response);
+        if (!active) return;
 
-      if (!active) return;
-
-      if (userErr) {
-        setError(`Could not load account profile: ${userErr.message}`);
-        setLoading(false);
-        return;
-      }
-
-      if (userRow) {
-        const typedProfile = userRow as DriverProfile;
+        const typedProfile = dashboard.profile;
         setProfile(typedProfile);
-        setGenderInput(typedProfile.gender?.toLowerCase() || "female");
-      }
+        setGenderInput(typedProfile.gender?.toLowerCase() || "");
 
-      const [vehRes, locRes] = await Promise.all([
-        supabase
-          .from("vehicles")
-          .select("*")
-          .eq("driver_id", uid)
-          .order("updated_at", { ascending: false })
-          .limit(1)
-          .maybeSingle(),
-        supabase
-          .from("driver_locations")
-          .select("*")
-          .eq("driver_id", uid)
-          .maybeSingle(),
-      ]);
+        if (dashboard.vehicle) {
+          const v = dashboard.vehicle;
+          setVehicle(v);
+          setVehicleType(v.vehicle_type || "Standard");
+          setVehicleMake(v.make || "");
+          setVehicleModel(v.model || "");
+          setVehicleColor(v.color || "");
+          setVehiclePlate(v.registration_number || "");
+        }
+
+        const l = dashboard.location;
+        if (l) {
+          setLocationRow(l);
+          const isLocationFresh =
+            Number.isFinite(new Date(l.updated_at).getTime()) &&
+            Date.now() - new Date(l.updated_at).getTime() <= 15 * 60 * 1000;
+          setIsOnline(l.is_online && isLocationFresh);
+          setIsAvailable(l.is_online && l.is_available && isLocationFresh);
+          const currentCoords = { lat: l.latitude, lng: l.longitude };
+          coordsRef.current = currentCoords;
+          setCoords(currentCoords);
+          if (l.is_online && !isLocationFresh) {
+            void publishLocation(null, null, false, false);
+          }
+        }
+
+        if (typedProfile.role === "driver") {
+          await loadDriverRides();
+        }
+      } catch (loadError) {
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Could not load your driver dashboard."
+          );
+        }
+      }
 
       if (!active) return;
-
-      if (!vehRes.error && vehRes.data) {
-        const v = vehRes.data as VehicleRecord;
-        setVehicle(v);
-        setVehicleType(v.vehicle_type || "Standard");
-        setVehicleMake(v.make || "");
-        setVehicleModel(v.model || "");
-        setVehicleColor(v.color || "");
-        setVehiclePlate(v.registration_number || "");
-      }
-
-      if (!locRes.error && locRes.data) {
-        const l = locRes.data as DriverLocationRecord;
-        setLocationRow(l);
-        setIsOnline(l.is_online);
-        setIsAvailable(l.is_available);
-        setCoords({ lat: l.latitude, lng: l.longitude });
-      }
-
-      if (userRow?.role === "driver") {
-        await loadDriverRides(uid);
-      }
-
       setLoading(false);
     }
 
@@ -282,7 +297,7 @@ export default function DriverDashboardPage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [supabase, router, loadDriverRides]);
+  }, [supabase, router, loadDriverRides, publishLocation]);
 
   // Realtime subscription on rides for pending requests and assigned updates
   useEffect(() => {
@@ -298,7 +313,7 @@ export default function DriverDashboardPage() {
           table: "rides",
         },
         () => {
-          void loadDriverRides(userId);
+          void loadDriverRides();
         }
       )
       .subscribe();
@@ -326,11 +341,27 @@ export default function DriverDashboardPage() {
       (position) => {
         const lat = Number(position.coords.latitude.toFixed(6));
         const lng = Number(position.coords.longitude.toFixed(6));
-        setCoords({ lat, lng });
-        void publishLocation(userId, lat, lng, true, isAvailable);
+        const currentCoords = { lat, lng };
+        coordsRef.current = currentCoords;
+        setCoords(currentCoords);
+        void publishLocation(lat, lng, true, isAvailable);
       },
       (geoErr) => {
-        setGpsStatus(`GPS error: ${geoErr.message}`);
+        const message =
+          geoErr.code === geoErr.PERMISSION_DENIED
+            ? "Location permission was denied. GPS updates have stopped."
+            : geoErr.code === geoErr.POSITION_UNAVAILABLE
+            ? "Your current location is unavailable."
+            : "GPS timed out. Waiting for a location update.";
+        setGpsStatus(message);
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+            void publishLocation(null, null, false, false).then((updated) => {
+              if (updated) {
+                setIsOnline(false);
+                setIsAvailable(false);
+              }
+            });
+        }
       },
       {
         enableHighAccuracy: true,
@@ -346,6 +377,24 @@ export default function DriverDashboardPage() {
       }
     };
   }, [userId, profile?.role, isOnline, isAvailable, publishLocation]);
+
+  useEffect(() => {
+    if (!isOnline || !coordsRef.current) return;
+
+    const heartbeatId = window.setInterval(() => {
+      const currentCoords = coordsRef.current;
+      if (currentCoords) {
+        void publishLocation(
+          currentCoords.lat,
+          currentCoords.lng,
+          true,
+          isAvailable
+        );
+      }
+    }, 60_000);
+
+    return () => window.clearInterval(heartbeatId);
+  }, [isOnline, isAvailable, publishLocation]);
 
   async function handleToggleOnline() {
     if (!userId) return;
@@ -363,10 +412,11 @@ export default function DriverDashboardPage() {
         async (position) => {
           const lat = Number(position.coords.latitude.toFixed(6));
           const lng = Number(position.coords.longitude.toFixed(6));
-          setCoords({ lat, lng });
+          const currentCoords = { lat, lng };
+          coordsRef.current = currentCoords;
+          setCoords(currentCoords);
           const nextAvailable = activeAssignedRide ? false : true;
           const ok = await publishLocation(
-            userId,
             lat,
             lng,
             true,
@@ -383,23 +433,19 @@ export default function DriverDashboardPage() {
         (geoErr) => {
           setGpsStatus("");
           setError(
-            `Location permission is required to go online: ${geoErr.message}`
+            geoErr.code === geoErr.PERMISSION_DENIED
+              ? "Location permission is required to go online."
+              : geoErr.code === geoErr.POSITION_UNAVAILABLE
+              ? "Your current location is unavailable. Try again when GPS is available."
+              : "GPS timed out. Please try going online again."
           );
         },
         { enableHighAccuracy: true, timeout: 10000 }
       );
     } else {
-      if (coords) {
-        await publishLocation(userId, coords.lat, coords.lng, false, false);
-      } else {
-        await supabase
-          .from("driver_locations")
-          .update({
-            is_online: false,
-            is_available: false,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("driver_id", userId);
+      const updated = await publishLocation(null, null, false, false);
+      if (!updated) {
+        return;
       }
       setIsOnline(false);
       setIsAvailable(false);
@@ -411,13 +457,7 @@ export default function DriverDashboardPage() {
     if (!userId || !isOnline || !coords) return;
     setError("");
     const nextAvailable = !isAvailable;
-    const ok = await publishLocation(
-      userId,
-      coords.lat,
-      coords.lng,
-      true,
-      nextAvailable
-    );
+    const ok = await publishLocation(coords.lat, coords.lng, true, nextAvailable);
     if (ok) {
       setIsAvailable(nextAvailable);
     }
@@ -431,56 +471,43 @@ export default function DriverDashboardPage() {
     setSavingSetup(true);
 
     try {
-      const { error: profileErr } = await supabase
-        .from("users")
-        .update({ gender: genderInput })
-        .eq("id", userId);
-
-      if (profileErr) {
-        throw new Error(profileErr.message);
-      }
-
-      setProfile((prev) =>
-        prev ? { ...prev, gender: genderInput } : prev
+      const profileResponse = await fetch("/api/driver/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gender: genderInput }),
+      });
+      const profileResult = await readApiResponse<{
+        profile: Pick<DriverProfile, "id" | "gender" | "gender_verified">;
+      }>(profileResponse);
+      setProfile((current) =>
+        current
+          ? {
+              ...current,
+              gender: profileResult.profile.gender,
+              gender_verified: profileResult.profile.gender_verified,
+            }
+          : current
       );
 
-      if (vehicle) {
-        const { data: updatedVeh, error: vehErr } = await supabase
-          .from("vehicles")
-          .update({
-            vehicle_type: vehicleType,
-            make: vehicleMake.trim(),
-            model: vehicleModel.trim(),
-            color: vehicleColor.trim(),
-            registration_number: vehiclePlate.trim(),
-          })
-          .eq("id", vehicle.id)
-          .eq("driver_id", userId)
-          .select("*")
-          .single();
-
-        if (vehErr) throw new Error(vehErr.message);
-        setVehicle(updatedVeh as VehicleRecord);
-      } else {
-        const { data: insertedVeh, error: vehErr } = await supabase
-          .from("vehicles")
-          .insert({
-            driver_id: userId,
-            vehicle_type: vehicleType,
-            make: vehicleMake.trim() || "Sedan",
-            model: vehicleModel.trim() || "Standard",
-            color: vehicleColor.trim() || "White",
-            registration_number: vehiclePlate.trim() || "LHR-000",
-            is_verified: false,
-          })
-          .select("*")
-          .single();
-
-        if (vehErr) throw new Error(vehErr.message);
-        setVehicle(insertedVeh as VehicleRecord);
-      }
-
-      setMessage("Driver profile and vehicle details saved.");
+      const response = await fetch("/api/driver/vehicle", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(vehicle ? { vehicleId: vehicle.id } : {}),
+          vehicleType,
+          make: vehicleMake,
+          model: vehicleModel,
+          color: vehicleColor,
+          registrationNumber: vehiclePlate,
+        }),
+      });
+      const result = await readApiResponse<{ vehicle: VehicleRecord }>(response);
+      setVehicle(result.vehicle);
+      setMessage(
+        result.vehicle.is_verified
+          ? "Vehicle details saved."
+          : "Vehicle details saved. An administrator must verify the vehicle before you can go online."
+      );
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Could not save driver setup."
@@ -491,47 +518,52 @@ export default function DriverDashboardPage() {
   }
 
   async function handleAcceptRide(ride: RideRecord) {
-    if (!userId) return;
+    if (!userId || !vehicle?.id) {
+      setError("Complete your driver and vehicle setup before accepting rides.");
+      return;
+    }
     setError("");
     setMessage("");
     setBusyRideId(ride.id);
 
     try {
-      const { data, error: acceptError } = await supabase
-        .from("rides")
-        .update({
-          driver_id: userId,
-          vehicle_id: vehicle?.id ?? null,
-          status: "accepted",
-        })
-        .eq("id", ride.id)
-        .eq("status", "pending")
-        .is("driver_id", null)
-        .select("*")
-        .maybeSingle();
-
-      if (acceptError) {
-        throw new Error(acceptError.message);
-      }
-
-      if (!data) {
-        throw new Error(
-          "This booking was already accepted by another driver or cancelled."
-        );
-      }
-
-      // Mark driver unavailable while fulfilling this booking
-      if (isOnline && coords) {
-        await publishLocation(userId, coords.lat, coords.lng, true, false);
-        setIsAvailable(false);
-      }
+      const response = await fetch("/api/driver/rides/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: ride.id, vehicleId: vehicle.id }),
+      });
+      await readApiResponse<{ booking: RideRecord }>(response);
+      setIsAvailable(false);
 
       setMessage(
         `Ride accepted! Booking ${ride.id} is now assigned to you.`
       );
-      await loadDriverRides(userId);
+      await loadDriverRides();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not accept ride.");
+    } finally {
+      setBusyRideId(null);
+    }
+  }
+
+  async function handleRejectRide(ride: RideRecord) {
+    setError("");
+    setMessage("");
+    setBusyRideId(ride.id);
+
+    try {
+      const response = await fetch("/api/driver/rides/reject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: ride.id }),
+      });
+      await readApiResponse<{ rejected: boolean }>(response);
+      setMessage("This request has been dismissed from your list.");
+      await loadDriverRides();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "This booking could not be dismissed."
+      );
     } finally {
       setBusyRideId(null);
     }
@@ -547,36 +579,23 @@ export default function DriverDashboardPage() {
     setBusyRideId(rideId);
 
     try {
-      const { data, error: updateError } = await supabase
-        .from("rides")
-        .update({
-          status: nextStatus,
-          ...(nextStatus === "cancelled"
-            ? { cancellation_reason: "Cancelled by driver" }
-            : {}),
-        })
-        .eq("id", rideId)
-        .eq("driver_id", userId)
-        .select("*")
-        .single();
-
-      if (updateError || !data) {
-        throw new Error(
-          updateError?.message || "Could not update booking status."
-        );
-      }
+      const response = await fetch("/api/driver/rides/status", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId, status: nextStatus }),
+      });
+      await readApiResponse<{ booking: RideRecord }>(response);
 
       if (
         (nextStatus === "completed" || nextStatus === "cancelled") &&
         isOnline &&
         coords
       ) {
-        await publishLocation(userId, coords.lat, coords.lng, true, true);
         setIsAvailable(true);
       }
 
       setMessage(`Booking status updated to "${nextStatus}".`);
-      await loadDriverRides(userId);
+      await loadDriverRides();
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to update ride status."
@@ -588,7 +607,7 @@ export default function DriverDashboardPage() {
 
   async function handleLogout() {
     if (userId && isOnline && coords) {
-      await publishLocation(userId, coords.lat, coords.lng, false, false);
+      await publishLocation(coords.lat, coords.lng, false, false);
     }
     await supabase.auth.signOut();
     router.replace("/login");
@@ -652,8 +671,12 @@ export default function DriverDashboardPage() {
             </h1>
             <p className="text-xs text-[#607a75]">
               {gpsStatus ||
-                (locationRow
-                  ? `Last GPS sync: ${formatRelativeTime(locationRow.updated_at)}`
+                (coords
+                  ? `GPS: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${
+                      locationRow
+                        ? ` • Updated ${formatRelativeTime(locationRow.updated_at)}`
+                        : ""
+                    }`
                   : "Go online to broadcast your GPS location to nearby passengers.")}
             </p>
           </div>
@@ -662,11 +685,19 @@ export default function DriverDashboardPage() {
             <button
               type="button"
               onClick={handleToggleOnline}
+              disabled={!vehicle?.is_verified || !profile.is_active}
+              title={
+                !profile.is_active
+                  ? "Your driver account is inactive."
+                  : !vehicle?.is_verified
+                  ? "A verified vehicle is required to go online."
+                  : undefined
+              }
               className={`rounded-xl px-4 py-2.5 text-sm font-bold text-white transition ${
                 isOnline
                   ? "bg-emerald-700 hover:bg-emerald-800"
                   : "bg-gray-600 hover:bg-gray-700"
-              }`}
+              } disabled:cursor-not-allowed disabled:opacity-50`}
             >
               {isOnline ? "● Online (Click to Go Offline)" : "○ Go Online"}
             </button>
@@ -675,11 +706,12 @@ export default function DriverDashboardPage() {
               <button
                 type="button"
                 onClick={handleToggleAvailability}
+                disabled={Boolean(activeAssignedRide)}
                 className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
                   isAvailable
                     ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
                     : "border-amber-300 bg-amber-50 text-amber-800"
-                }`}
+                } disabled:cursor-not-allowed disabled:opacity-50`}
               >
                 {isAvailable ? "Available for Rides" : "Busy / Unavailable"}
               </button>
@@ -712,6 +744,40 @@ export default function DriverDashboardPage() {
             {message}
           </div>
         )}
+
+        <section className="mb-6 grid gap-3 sm:grid-cols-3">
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Vehicle verification
+            </p>
+            <p className="mt-1 font-bold">
+              {vehicle?.is_verified ? "Verified" : "Pending verification"}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Women Driver eligibility
+            </p>
+            <p className="mt-1 font-bold">
+              {profile.gender_verified
+                ? "Gender verified"
+                : "Not verified"}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Paid completed fares
+            </p>
+            <p className="mt-1 font-bold text-[#078879]">
+              {formatCurrencyPkr(earnings?.total_paid_fares)}
+            </p>
+            <p className="text-xs text-[#607a75]">
+              {earnings
+                ? `${earnings.paid_rides} paid of ${earnings.completed_rides} completed rides`
+                : "Earnings unavailable"}
+            </p>
+          </div>
+        </section>
 
         {/* Active Assigned Ride */}
         {activeAssignedRide && (
@@ -842,7 +908,7 @@ export default function DriverDashboardPage() {
               </div>
               <button
                 type="button"
-                onClick={() => void loadDriverRides(userId)}
+                onClick={() => void loadDriverRides()}
                 className="text-xs font-semibold text-[#078879] hover:underline"
               >
                 Refresh
@@ -896,22 +962,40 @@ export default function DriverDashboardPage() {
                         {ride.distance_km ?? "—"} km •{" "}
                         {ride.estimated_duration_minutes ?? "—"} min •{" "}
                         {(ride.payment_method || "cash").toUpperCase()}
+                        <br />
+                        Requested{" "}
+                        {formatRelativeTime(ride.requested_at ?? ride.created_at)}
                       </span>
 
-                      <button
-                        type="button"
-                        onClick={() => handleAcceptRide(ride)}
-                        disabled={
-                          busyRideId === ride.id || Boolean(activeAssignedRide)
-                        }
-                        className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {busyRideId === ride.id
-                          ? "Accepting..."
-                          : activeAssignedRide
-                          ? "Finish current ride first"
-                          : "Accept Ride →"}
-                      </button>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleRejectRide(ride)}
+                          disabled={busyRideId === ride.id}
+                          className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs font-semibold text-[#52716c] transition hover:bg-[#f2f9f6] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Dismiss
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAcceptRide(ride)}
+                          disabled={
+                            busyRideId === ride.id ||
+                            Boolean(activeAssignedRide) ||
+                            !isOnline ||
+                            !isAvailable
+                          }
+                          className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {busyRideId === ride.id
+                            ? "Working..."
+                            : activeAssignedRide
+                            ? "Finish current ride first"
+                            : !isOnline || !isAvailable
+                            ? "Go online first"
+                            : "Accept Ride →"}
+                        </button>
+                      </div>
                     </div>
                   </article>
                 ))}
@@ -927,37 +1011,47 @@ export default function DriverDashboardPage() {
             >
               <h2 className="text-lg font-bold">Driver & Vehicle Profile</h2>
               <p className="mt-1 text-xs text-[#607a75]">
-                Only safe details (name, gender, vehicle type/model) are shown to nearby passengers.
+                Vehicle details are reviewed before your account can receive rides.
               </p>
 
               <div className="mt-4 space-y-3 text-sm">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#315b55]">
-                    Gender (required &ldquo;female&rdquo; for Women Driver rides)
+                    Self-reported gender
                   </label>
                   <select
                     value={genderInput}
-                    onChange={(e) => setGenderInput(e.target.value)}
+                    onChange={(event) => setGenderInput(event.target.value)}
+                    required
                     className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
                   >
+                    <option value="" disabled>
+                      Select gender
+                    </option>
                     <option value="female">Female</option>
                     <option value="male">Male</option>
                   </select>
+                  <p className="mt-1 text-[11px] text-[#607a75]">
+                    Women Driver eligibility stays disabled until an administrator verifies this information.
+                  </p>
                 </div>
-
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#315b55]">
-                    Vehicle Category / Type
+                    Vehicle category
                   </label>
                   <select
                     value={vehicleType}
                     onChange={(e) => setVehicleType(e.target.value)}
                     className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
                   >
+                    {vehicleType &&
+                      !["Standard", "Premium", "SUV"].includes(vehicleType) && (
+                        <option value={vehicleType}>
+                          {vehicleType} (unsupported category)
+                        </option>
+                      )}
                     <option value="Standard">Standard</option>
-                    <option value="AC">AC</option>
                     <option value="Premium">Premium</option>
-                    <option value="Comfort">Comfort</option>
                     <option value="SUV">SUV</option>
                   </select>
                 </div>
@@ -970,6 +1064,8 @@ export default function DriverDashboardPage() {
                     <input
                       value={vehicleMake}
                       onChange={(e) => setVehicleMake(e.target.value)}
+                      required
+                      maxLength={80}
                       placeholder="e.g. Suzuki"
                       className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
                     />
@@ -981,6 +1077,8 @@ export default function DriverDashboardPage() {
                     <input
                       value={vehicleModel}
                       onChange={(e) => setVehicleModel(e.target.value)}
+                      required
+                      maxLength={80}
                       placeholder="e.g. Alto"
                       className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
                     />
@@ -995,6 +1093,8 @@ export default function DriverDashboardPage() {
                     <input
                       value={vehicleColor}
                       onChange={(e) => setVehicleColor(e.target.value)}
+                      required
+                      maxLength={40}
                       placeholder="e.g. White"
                       className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
                     />
@@ -1006,6 +1106,8 @@ export default function DriverDashboardPage() {
                     <input
                       value={vehiclePlate}
                       onChange={(e) => setVehiclePlate(e.target.value)}
+                      required
+                      maxLength={24}
                       placeholder="e.g. LEA-1234"
                       className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
                     />
@@ -1017,20 +1119,22 @@ export default function DriverDashboardPage() {
                   disabled={savingSetup}
                   className="w-full rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#066e62] disabled:opacity-50"
                 >
-                  {savingSetup ? "Saving..." : "Save Driver & Vehicle Info"}
+                  {savingSetup ? "Saving..." : "Save Vehicle Info"}
                 </button>
               </div>
             </form>
 
             <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
-              <h2 className="mb-3 text-lg font-bold">Recent Assigned Rides</h2>
+              <h2 className="mb-3 text-lg font-bold">
+                Ride History (latest {myRides.length})
+              </h2>
               {myRides.length === 0 ? (
                 <p className="text-xs text-[#607a75]">
                   Accepted and completed rides will appear here.
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {myRides.slice(0, 5).map((ride) => (
+                  {myRides.map((ride) => (
                     <div
                       key={ride.id}
                       className="rounded-xl border border-[#e3eee9] p-3 text-xs"

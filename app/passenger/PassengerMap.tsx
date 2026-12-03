@@ -13,7 +13,6 @@ import {
   useMapEvents,
 } from "react-leaflet";
 import { useEffect, useMemo } from "react";
-import "leaflet/dist/leaflet.css";
 import { formatRelativeTime, type GeoPoint } from "@/lib/geo";
 import type { MapLocation, NearbyDriver } from "@/lib/rides";
 

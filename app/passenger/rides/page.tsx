@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import {
   formatCurrencyPkr,
@@ -37,14 +38,21 @@ export default function PassengerRidesPage() {
 
       const entries = await Promise.all(
         assigned.map(async (ride) => {
-          const { data, error: rpcError } = await supabase.rpc(
-            "get_ride_driver_details",
-            { p_ride_id: ride.id }
-          );
-          if (rpcError || !data || !Array.isArray(data) || data.length === 0) {
+          try {
+            const params = new URLSearchParams({ rideId: ride.id });
+            const response = await fetch(`/api/rides/driver?${params}`, {
+              cache: "no-store",
+            });
+            const result = await readApiResponse<{
+              driver: AssignedDriverDetails | null;
+            }>(response);
+            return result.driver
+              ? ([ride.id, result.driver] as const)
+              : null;
+          } catch {
+            setError("Assigned driver details are temporarily unavailable.");
             return null;
           }
-          return [ride.id, data[0] as AssignedDriverDetails] as const;
         })
       );
 
@@ -56,32 +64,31 @@ export default function PassengerRidesPage() {
         return next;
       });
     },
-    [supabase]
+    []
   );
 
   const loadRides = useCallback(
-    async (passengerId: string) => {
+    async () => {
       setLoading(true);
       setError("");
 
-      const { data, error: ridesError } = await supabase
-        .from("rides")
-        .select("*")
-        .eq("passenger_id", passengerId)
-        .order("created_at", { ascending: false });
-
-      setLoading(false);
-
-      if (ridesError) {
-        setError(`Could not load your rides: ${ridesError.message}`);
-        return;
+      try {
+        const response = await fetch("/api/rides", { cache: "no-store" });
+        const result = await readApiResponse<{ rides: RideRecord[] }>(response);
+        const loaded = result.rides;
+        setRides(loaded);
+        void loadDriverDetails(loaded);
+      } catch (loadError) {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Your bookings could not be loaded. Please try again."
+        );
+      } finally {
+        setLoading(false);
       }
-
-      const loaded = (data ?? []) as RideRecord[];
-      setRides(loaded);
-      void loadDriverDetails(loaded);
     },
-    [supabase, loadDriverDetails]
+    [loadDriverDetails]
   );
 
   useEffect(() => {
@@ -97,7 +104,7 @@ export default function PassengerRidesPage() {
       }
 
       setUserId(data.user.id);
-      await loadRides(data.user.id);
+      await loadRides();
     }
 
     void init();
@@ -132,7 +139,7 @@ export default function PassengerRidesPage() {
         (payload) => {
           const updated = payload.new as RideRecord | undefined;
           if (!updated || !updated.id) {
-            void loadRides(userId);
+            void loadRides();
             return;
           }
           setRides((prev) => {
@@ -162,23 +169,14 @@ export default function PassengerRidesPage() {
     setCancellingId(rideId);
 
     try {
-      const { data, error: cancelError } = await supabase
-        .from("rides")
-        .update({
-          status: "cancelled",
-          cancellation_reason: "Cancelled by passenger",
-        })
-        .eq("id", rideId)
-        .eq("passenger_id", userId)
-        .in("status", ["pending", "accepted"])
-        .select("*")
-        .single();
-
-      if (cancelError || !data) {
-        throw new Error(cancelError?.message || "Could not cancel booking.");
-      }
-
-      const updated = data as RideRecord;
+      const response = await fetch("/api/rides/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId }),
+      });
+      const { booking: updated } = await readApiResponse<{
+        booking: RideRecord;
+      }>(response);
       setRides((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
@@ -373,6 +371,14 @@ export default function PassengerRidesPage() {
                           {formatCurrencyPkr(ride.base_fare)}
                         </span>
                       </div>
+                      {ride.rate_per_km != null && (
+                        <div className="flex justify-between">
+                          <span>Rate per kilometre</span>
+                          <span className="font-semibold text-[#183b38]">
+                            {formatCurrencyPkr(ride.rate_per_km)}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex justify-between">
                         <span>Additional / distance fare</span>
                         <span className="font-semibold text-[#183b38]">
