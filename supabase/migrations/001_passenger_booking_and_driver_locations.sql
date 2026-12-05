@@ -1,3 +1,4 @@
+
 -- ============================================================================
 -- TrustGO Migration: Passenger Booking System, Fare Rules, Nearby Drivers & RLS
 -- Execute this script in the Supabase Dashboard -> SQL Editor.

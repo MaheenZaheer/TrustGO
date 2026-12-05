@@ -48,6 +48,7 @@ Run the SQL files in **Supabase Dashboard > SQL Editor**, in this order:
 5. [`003_backend_pricing_and_driver_rpc.sql`](./supabase/migrations/003_backend_pricing_and_driver_rpc.sql)
 6. [`004_reconcile_passenger_fare_config.sql`](./supabase/migrations/004_reconcile_passenger_fare_config.sql)
 7. [`005_driver_portal_workflow.sql`](./supabase/migrations/005_driver_portal_workflow.sql)
+8. [`006_auth_user_profiles.sql`](./supabase/migrations/006_auth_user_profiles.sql)
 
 Run one file at a time and wait for it to finish before starting the next. Let each `000_..._enum_values.sql` file commit before running migrations that use those labels; PostgreSQL does not allow a newly added enum value to be used in the transaction that added it. These migrations preserve existing rides and users; the pricing migration deactivates legacy fare categories but does not delete their records.
 
@@ -66,3 +67,26 @@ WHERE id = '<verified-driver-uuid>'
 ```
 
 Likewise, set `vehicles.is_verified = true` only after the vehicle has been reviewed. Drivers cannot self-verify their vehicle or gender. Applying migration 005 creates a unique partial index that prevents a driver from holding multiple accepted/ongoing rides; it stops safely if existing data already violates that rule.
+
+Migration 006 creates a `public.users` profile for each new Auth user, using the Auth user ID and the selected `passenger` or `driver` signup role. It preserves populated profile fields on conflict and does not permit `admin` to be assigned from signup metadata. Apply it once in the Supabase SQL Editor. It does not repair existing Auth users. After verifying the driver's identity and the matching Auth user ID, a trusted SQL Editor session can create the missing profile or change an existing passenger profile to driver while preserving its other fields:
+
+```sql
+INSERT INTO public.users (id, email, full_name, phone, role, is_active)
+SELECT
+  auth_user.id,
+  COALESCE(auth_user.email, ''),
+  COALESCE(
+    NULLIF(btrim(auth_user.raw_user_meta_data ->> 'full_name'), ''),
+    split_part(COALESCE(auth_user.email, ''), '@', 1)
+  ),
+  COALESCE(auth_user.raw_user_meta_data ->> 'phone', ''),
+  'driver',
+  true
+FROM auth.users AS auth_user
+WHERE auth_user.id = '<verified-auth-user-uuid>'::uuid
+ON CONFLICT (id) DO UPDATE
+SET role = 'driver'
+WHERE public.users.role::text IN ('passenger', 'driver');
+```
+
+This only modifies the profile for the specified Auth user and will not overwrite an admin role. Do not use client-supplied metadata as proof of a user's role.

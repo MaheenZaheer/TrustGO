@@ -56,6 +56,7 @@ const transitions = loadTypeScript("lib/api/ride-transitions.ts", {
   "@/lib/pricing": pricing,
 });
 const driverEligibility = loadTypeScript("lib/driver-eligibility.ts");
+const authRole = loadTypeScript("lib/auth/role.ts");
 
 const validFareRows = [
   ["Standard", 100, 35],
@@ -263,6 +264,200 @@ test("enforces verified vehicle, gender, and current-location eligibility", () =
       updated_at: new Date(now + 2 * 60_000).toISOString(),
     }, now),
     false
+  );
+});
+
+test("routes only recognized persisted account roles", () => {
+  assert.equal(authRole.getRoleDestination("driver"), "/driver");
+  assert.equal(authRole.getRoleDestination("passenger"), "/passenger");
+  assert.equal(authRole.getRoleDestination("admin"), "/admin");
+  assert.equal(authRole.getRoleDestination(null), null);
+  assert.equal(authRole.getRoleDestination(undefined), null);
+  assert.equal(authRole.getRoleDestination("unknown"), null);
+});
+
+test("login resolves roles by authenticated user ID and never falls back to metadata", () => {
+  const loginPage = fs.readFileSync(
+    path.resolve(__dirname, "..", "app/login/page.tsx"),
+    "utf8"
+  );
+
+  assert.match(loginPage, /\.from\("users"\)[\s\S]*?\.eq\("id", loginData\.user\.id\)/);
+  assert.match(loginPage, /if \(!userRow\)[\s\S]*?profile is missing and needs attention/);
+  assert.doesNotMatch(loginPage, /user_metadata/);
+});
+
+test("creates Auth-linked profiles without allowing signup metadata to grant admin", () => {
+  const migration = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "supabase/migrations/006_auth_user_profiles.sql"
+    ),
+    "utf8"
+  );
+
+  assert.match(migration, /AFTER INSERT ON auth\.users/);
+  assert.match(migration, /'id', NEW\.id/);
+  assert.match(migration, /WHEN NEW\.raw_user_meta_data ->> 'role' = 'driver' THEN 'driver'\s+ELSE 'passenger'/);
+  assert.match(migration, /ON CONFLICT \(id\) DO UPDATE/);
+  assert.match(migration, /public\.users\.role::text = 'admin'/);
+  assert.match(migration, /NULLIF\(public\.users\.full_name, ''\)/);
+});
+
+test("driver dashboard refresh reloads the authorized profile without caching", () => {
+  const driverPage = fs.readFileSync(
+    path.resolve(__dirname, "..", "app/driver/page.tsx"),
+    "utf8"
+  );
+
+  assert.match(driverPage, /supabase\.auth\.getUser\(\)/);
+  assert.match(
+    driverPage,
+    /fetch\("\/api\/driver\/profile",\s*\{\s*cache:\s*"no-store"/
+  );
+});
+
+test("driver API authorizes the authenticated driver's persisted profile only", async () => {
+  let selectedUserId;
+  let selectedColumns;
+  const supabase = {
+    auth: {
+      getUser: async () => ({
+        data: { user: { id: "authenticated-user-id" } },
+        error: null,
+      }),
+    },
+    schema: (schemaName) => {
+      assert.equal(schemaName, "public");
+      return supabase;
+    },
+    from: (table) => {
+      assert.equal(table, "users");
+      return {
+        select: (columns) => {
+          selectedColumns = columns;
+          return {
+            eq: (column, userId) => {
+              assert.equal(column, "id");
+              selectedUserId = userId;
+              return {
+                maybeSingle: async () => ({
+                  data: { id: userId, role: "driver", is_active: true },
+                  error: null,
+                }),
+              };
+            },
+          };
+        },
+      };
+    },
+  };
+  const testDriverApi = loadTypeScript("lib/api/driver.ts", {
+    "@/lib/supabase/server": { createClient: async () => supabase },
+    "./response": response,
+  });
+
+  const result = await testDriverApi.requireDriver();
+  assert.equal(selectedUserId, "authenticated-user-id");
+  assert.equal(selectedColumns, "id, role, is_active");
+  assert.equal(result.user.id, "authenticated-user-id");
+  assert.equal(result.supabase, supabase);
+});
+
+test("driver profile remains available when optional dashboard lookups fail", async () => {
+  const profile = {
+    id: "authenticated-user-id",
+    full_name: "Test Driver",
+    email: "driver@example.test",
+    phone: "5550100",
+    role: "driver",
+    gender: null,
+    gender_verified: false,
+    is_active: true,
+  };
+  const query = (result) => {
+    const builder = {
+      eq: () => builder,
+      order: () => builder,
+      limit: () => builder,
+      maybeSingle: async () => result,
+    };
+    return builder;
+  };
+  const supabase = {
+    from: (table) => ({
+      select: () => {
+        if (table === "users") {
+          return query({ data: profile, error: null });
+        }
+        return query({
+          data: null,
+          error: { code: "42501", message: `${table} lookup denied` },
+        });
+      },
+    }),
+    schema: (schemaName) => {
+      assert.equal(schemaName, "public");
+      return supabase;
+    },
+  };
+  const route = loadTypeScript("app/api/driver/profile/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({
+        supabase,
+        user: { id: "authenticated-user-id" },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const result = await route.GET();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.profile.id, "authenticated-user-id");
+  assert.equal(result.body.data.profile.role, "driver");
+  assert.equal(result.body.data.vehicle, null);
+  assert.equal(result.body.data.location, null);
+  assert.deepEqual(result.body.data.issues, [
+    "Your vehicle details could not be loaded.",
+    "Your driver location could not be loaded.",
+  ]);
+});
+
+test("driver API rejects passenger roles and explains missing profiles", async () => {
+  async function getDriverApiForProfile(profile) {
+    const supabase = {
+      auth: {
+        getUser: async () => ({
+          data: { user: { id: "authenticated-user-id" } },
+          error: null,
+        }),
+      },
+      schema: () => supabase,
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({ data: profile, error: null }),
+          }),
+        }),
+      }),
+    };
+    const api = loadTypeScript("lib/api/driver.ts", {
+      "@/lib/supabase/server": { createClient: async () => supabase },
+      "./response": response,
+    });
+
+    return api.requireDriver();
+  }
+
+  await assert.rejects(getDriverApiForProfile({
+    id: "authenticated-user-id",
+    role: "passenger",
+    is_active: true,
+  }), (error) => error.code === "DRIVER_REQUIRED");
+  await assert.rejects(getDriverApiForProfile(null), (error) =>
+    /profile is missing and needs attention/.test(error.message)
   );
 });
 

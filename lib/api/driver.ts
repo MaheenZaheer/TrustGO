@@ -8,6 +8,15 @@ export async function requireDriver() {
     error: authError,
   } = await supabase.auth.getUser();
 
+  if (process.env.NODE_ENV === "development") {
+    console.info("[driver-auth] authenticated user lookup", {
+      sessionExists: Boolean(user),
+      authenticatedUserId: user?.id ?? null,
+      errorCode: authError?.code ?? null,
+      errorMessage: authError?.message ?? null,
+    });
+  }
+
   if (authError) {
     throw new ApiError(
       "AUTH_REQUIRED",
@@ -21,10 +30,23 @@ export async function requireDriver() {
   }
 
   const { data: profile, error: profileError } = await supabase
+    .schema("public")
     .from("users")
     .select("id, role, is_active")
     .eq("id", user.id)
     .maybeSingle();
+
+  if (process.env.NODE_ENV === "development") {
+    console.info("[driver-auth] authorization profile lookup", {
+      success: !profileError && Boolean(profile),
+      authenticatedUserId: user.id,
+      profileId: profile?.id ?? null,
+      role: profile?.role ?? null,
+      isActive: profile?.is_active ?? null,
+      errorCode: profileError?.code ?? null,
+      errorMessage: profileError?.message ?? null,
+    });
+  }
 
   if (profileError) {
     throw new ApiError(
@@ -34,10 +56,17 @@ export async function requireDriver() {
       profileError
     );
   }
-  if (!profile || profile.role !== "driver") {
+  if (!profile) {
     throw new ApiError(
       "DRIVER_REQUIRED",
-      "Only driver accounts can perform this action.",
+      "Your TrustGO user profile is missing and needs attention. Please contact support to restore driver access.",
+      403
+    );
+  }
+  if (profile.role !== "driver") {
+    throw new ApiError(
+      "DRIVER_REQUIRED",
+      "This dashboard is only available to accounts with the driver role.",
       403
     );
   }

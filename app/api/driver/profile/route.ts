@@ -9,6 +9,7 @@ export async function GET() {
     const { supabase, user } = await requireDriver();
     const [profileResult, vehicleResult, locationResult] = await Promise.all([
       supabase
+        .schema("public")
         .from("users")
         .select("id, full_name, email, phone, role, gender, gender_verified, is_active")
         .eq("id", user.id)
@@ -28,14 +29,36 @@ export async function GET() {
         .maybeSingle(),
     ]);
 
-    const lookupError =
-      profileResult.error || vehicleResult.error || locationResult.error;
-    if (lookupError) {
+    if (process.env.NODE_ENV === "development") {
+      console.info("[driver-profile] dashboard lookups", {
+        authenticatedUserId: user.id,
+        profile: {
+          success: !profileResult.error && Boolean(profileResult.data),
+          profileId: profileResult.data?.id ?? null,
+          role: profileResult.data?.role ?? null,
+          isActive: profileResult.data?.is_active ?? null,
+          errorCode: profileResult.error?.code ?? null,
+          errorMessage: profileResult.error?.message ?? null,
+        },
+        vehicle: {
+          success: !vehicleResult.error,
+          errorCode: vehicleResult.error?.code ?? null,
+          errorMessage: vehicleResult.error?.message ?? null,
+        },
+        location: {
+          success: !locationResult.error,
+          errorCode: locationResult.error?.code ?? null,
+          errorMessage: locationResult.error?.message ?? null,
+        },
+      });
+    }
+
+    if (profileResult.error) {
       throw new ApiError(
         "INTERNAL_ERROR",
-        "Your driver dashboard could not be loaded.",
+        "Your driver profile could not be loaded.",
         500,
-        lookupError
+        profileResult.error
       );
     }
     if (!profileResult.data) {
@@ -46,10 +69,19 @@ export async function GET() {
       );
     }
 
+    const issues = [];
+    if (vehicleResult.error) {
+      issues.push("Your vehicle details could not be loaded.");
+    }
+    if (locationResult.error) {
+      issues.push("Your driver location could not be loaded.");
+    }
+
     return apiSuccess({
       profile: profileResult.data,
-      vehicle: vehicleResult.data,
-      location: locationResult.data,
+      vehicle: vehicleResult.error ? null : vehicleResult.data,
+      location: locationResult.error ? null : locationResult.data,
+      issues,
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/driver/profile");

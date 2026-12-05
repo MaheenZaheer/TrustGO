@@ -213,32 +213,72 @@ export default function DriverDashboardPage() {
     let active = true;
 
     async function init() {
-      const { data: authData, error: authError } =
-        await supabase.auth.getUser();
-      if (!active) return;
-
-      if (authError || !authData.user) {
-        router.replace("/login");
-        return;
-      }
-
-      const uid = authData.user.id;
-      setUserId(uid);
-
       try {
+        if (process.env.NODE_ENV === "development") {
+          const {
+            data: { session },
+            error: sessionError,
+          } = await supabase.auth.getSession();
+          console.info("[driver-auth] browser session", {
+            sessionExists: Boolean(session),
+            authenticatedUserId: session?.user.id ?? null,
+            errorCode: sessionError?.code ?? null,
+            errorMessage: sessionError?.message ?? null,
+          });
+        }
+
+        const { data: authData, error: authError } =
+          await supabase.auth.getUser();
+        if (!active) return;
+
+        if (process.env.NODE_ENV === "development") {
+          console.info("[driver-auth] browser authenticated user", {
+            authenticated: Boolean(authData.user),
+            authenticatedUserId: authData.user?.id ?? null,
+            errorCode: authError?.code ?? null,
+            errorMessage: authError?.message ?? null,
+          });
+        }
+
+        if (authError || !authData.user) {
+          router.replace("/login");
+          return;
+        }
+
+        const uid = authData.user.id;
+        setUserId(uid);
+
         const response = await fetch("/api/driver/profile", {
           cache: "no-store",
         });
+        if (process.env.NODE_ENV === "development") {
+          console.info("[driver-auth] profile API response", {
+            status: response.status,
+            ok: response.ok,
+          });
+        }
         const dashboard = await readApiResponse<{
           profile: DriverProfile;
           vehicle: VehicleRecord | null;
           location: DriverLocationRecord | null;
+          issues?: string[];
         }>(response);
         if (!active) return;
 
         const typedProfile = dashboard.profile;
+        if (process.env.NODE_ENV === "development") {
+          console.info("[driver-auth] profile received by dashboard", {
+            authenticatedUserId: uid,
+            profileId: typedProfile.id,
+            role: typedProfile.role,
+            isActive: typedProfile.is_active,
+          });
+        }
         setProfile(typedProfile);
         setGenderInput(typedProfile.gender?.toLowerCase() || "");
+        if (dashboard.issues?.length) {
+          setError(dashboard.issues.join(" "));
+        }
 
         if (dashboard.vehicle) {
           const v = dashboard.vehicle;
@@ -271,16 +311,23 @@ export default function DriverDashboardPage() {
         }
       } catch (loadError) {
         if (active) {
+          if (process.env.NODE_ENV === "development") {
+            console.error("[driver-auth] dashboard initialization failed", {
+              message:
+                loadError instanceof Error
+                  ? loadError.message
+                  : "Unknown dashboard initialization error",
+            });
+          }
           setError(
             loadError instanceof Error
               ? loadError.message
               : "Could not load your driver dashboard."
           );
         }
+      } finally {
+        if (active) setLoading(false);
       }
-
-      if (!active) return;
-      setLoading(false);
     }
 
     void init();
@@ -628,11 +675,16 @@ export default function DriverDashboardPage() {
       <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] px-4 text-[#183b38]">
         <div className="max-w-md rounded-2xl border border-[#dcece5] bg-white p-6 text-center shadow-sm">
           <h1 className="text-xl font-extrabold">Driver Portal Access</h1>
-          <p className="mt-2 text-sm text-[#607a75]">
-            This dashboard is restricted to accounts registered with the{" "}
-            <span className="font-semibold">driver</span> role. Your current role
-            is <span className="font-semibold">{profile?.role ?? "unknown"}</span>.
-          </p>
+          {error ? (
+            <p role="alert" className="mt-2 text-sm text-[#607a75]">
+              {error}
+            </p>
+          ) : (
+            <p className="mt-2 text-sm text-[#607a75]">
+              This dashboard is restricted to accounts registered with the{" "}
+              <span className="font-semibold">driver</span> role.
+            </p>
+          )}
           <div className="mt-5 flex justify-center gap-3">
             <Link
               href="/passenger"
