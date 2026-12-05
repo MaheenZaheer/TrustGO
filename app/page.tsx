@@ -241,8 +241,8 @@ export default function Home() {
               A little more trust goes a long way.
             </h2>
             <p className="mt-4 leading-7 text-[#607a75]">
-              Explore a new approach to ride-hailing, designed with women's
-              transportation needs in mind.
+            Explore a new approach to ride-hailing, designed with women&apos;s
+            transportation needs in mind.
             </p>
           </div>
           <a
