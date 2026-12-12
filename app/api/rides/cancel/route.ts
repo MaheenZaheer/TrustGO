@@ -6,7 +6,7 @@ import type { RideRecord } from "@/lib/rides";
 
 export async function POST(request: Request) {
   try {
-    const { supabase, user } = await requirePassenger();
+    const { supabase, user } = await requirePassenger(request);
     let body: unknown;
     try {
       body = await request.json();

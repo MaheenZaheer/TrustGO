@@ -4,7 +4,7 @@ import { isRecord, requireCoordinatePair } from "@/lib/api/validation";
 
 export async function PUT(request: Request) {
   try {
-    const { supabase, user } = await requireDriver();
+    const { supabase, user } = await requireDriver(request);
     let body: unknown;
     try {
       body = await request.json();
@@ -69,10 +69,36 @@ export async function PUT(request: Request) {
 
     const { lat, lng } = requireCoordinatePair(body.lat, body.lng, "driver");
     if (body.online) {
+      const { data: approvedApplication, error: applicationError } =
+        await supabase
+          .schema("public")
+          .from("driver_verification_applications")
+          .select("vehicle_id")
+          .eq("driver_id", user.id)
+          .eq("status", "approved")
+          .maybeSingle();
+      if (applicationError) {
+        throw new ApiError(
+          "INTERNAL_ERROR",
+          "Your driver verification could not be checked.",
+          500,
+          applicationError
+        );
+      }
+      if (!approvedApplication) {
+        throw new ApiError(
+          "DRIVER_REQUIRED",
+          "An approved driver verification application is required to go online.",
+          403
+        );
+      }
+
       const { data: verifiedVehicle, error: vehicleError } = await supabase
+        .schema("public")
         .from("vehicles")
         .select("id")
         .eq("driver_id", user.id)
+        .eq("id", approvedApplication.vehicle_id)
         .eq("is_verified", true)
         .limit(1)
         .maybeSingle();

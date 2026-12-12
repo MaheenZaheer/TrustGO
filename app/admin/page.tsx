@@ -1,42 +1,110 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+type Overview = {
+  passengers: number;
+  drivers: number;
+  totalRides: number;
+  activeRides: number;
+  completedRides: number;
+  cancelledRides: number;
+  approvedDrivers: number;
+  pendingDriverApplications: number;
+  rejectedDriverApplications: number;
+};
+
 export default function AdminDashboard() {
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadOverview() {
+      setLoading(true);
+      setError("");
+      try {
+        const response = await fetch("/api/admin/overview", {
+          cache: "no-store",
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) {
+          throw new Error(result.error?.message ?? "Dashboard data could not be loaded.");
+        }
+        if (!cancelled) setOverview(result.data as Overview);
+      } catch (loadError) {
+        if (!cancelled) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Dashboard data could not be loaded."
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    void loadOverview();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const metrics = overview
+    ? [
+        ["Total passengers", overview.passengers],
+        ["Total drivers", overview.drivers],
+        ["Total rides", overview.totalRides],
+        ["Active rides", overview.activeRides],
+        ["Completed rides", overview.completedRides],
+        ["Cancelled rides", overview.cancelledRides],
+        ["Approved drivers", overview.approvedDrivers],
+        ["Pending applications", overview.pendingDriverApplications],
+        ["Rejected applications", overview.rejectedDriverApplications],
+      ]
+    : [];
+
   return (
-    <div className="max-w-6xl mx-auto">
+    <div className="mx-auto max-w-6xl">
       <header className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Dashboard Overview</h1>
-        <p className="text-gray-500 mt-1">Monitor TrustGO platform activity and user metrics.</p>
+        <h1 className="text-3xl font-bold text-gray-900">Dashboard overview</h1>
+        <p className="mt-1 text-gray-500">
+          Current platform activity from TrustGO records.
+        </p>
       </header>
 
-      {/* Metrics Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-          <h3 className="text-sm font-medium text-gray-500 mb-2">Total Passengers</h3>
-          <p className="text-3xl font-bold text-gray-900">1,248</p>
-          <span className="text-sm text-[#0D7A66] font-medium">+12% this month</span>
-        </div>
-        
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-          <h3 className="text-sm font-medium text-gray-500 mb-2">Verified Drivers</h3>
-          <p className="text-3xl font-bold text-gray-900">342</p>
-          <span className="text-sm text-[#0D7A66] font-medium">+5% this month</span>
-        </div>
+      {error && (
+        <p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-sm text-red-700">
+          {error}
+        </p>
+      )}
 
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-          <h3 className="text-sm font-medium text-gray-500 mb-2">Active Rides</h3>
-          <p className="text-3xl font-bold text-gray-900">28</p>
-          <span className="text-sm text-gray-400 font-medium">Right now</span>
-        </div>
-      </div>
+      <section aria-label="Platform statistics" className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+        {loading
+          ? Array.from({ length: 9 }, (_, index) => (
+              <div
+                key={index}
+                className="h-28 animate-pulse rounded-2xl border border-gray-100 bg-white"
+              />
+            ))
+          : metrics.map(([label, value]) => (
+              <article
+                key={label}
+                className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"
+              >
+                <h2 className="text-sm font-medium text-gray-500">{label}</h2>
+                <p className="mt-3 text-3xl font-bold text-gray-900">{value}</p>
+              </article>
+            ))}
+      </section>
 
-      {/* Recent Activity Table */}
-      <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-        <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/50">
-          <h2 className="text-lg font-semibold text-gray-900">Recent Registrations</h2>
-        </div>
-        <div className="p-6">
-          <p className="text-gray-500 text-sm">Table component will be populated with Supabase data here.</p>
-          {/* Future implementation: Map through your Supabase users table here */}
-        </div>
-      </div>
+      {!loading && !error && !metrics.length && (
+        <p className="mt-6 text-sm text-gray-500">No platform statistics are available.</p>
+      )}
+
     </div>
   );
 }

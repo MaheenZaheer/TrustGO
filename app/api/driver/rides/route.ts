@@ -2,9 +2,9 @@ import { requireDriver } from "@/lib/api/driver";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
 import type { RideRecord } from "@/lib/rides";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const { supabase, user } = await requireDriver();
+    const { supabase, user } = await requireDriver(request);
     const [
       pendingResult,
       assignedResult,

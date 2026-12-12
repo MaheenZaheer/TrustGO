@@ -5,9 +5,9 @@ import {
   type FareConfigRow,
 } from "@/lib/pricing";
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const { supabase } = await requirePassenger();
+    const { supabase } = await requirePassenger(request);
     const { data, error } = await supabase
       .from("ride_fare_configs")
       .select(

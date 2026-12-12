@@ -5,7 +5,7 @@ import type { AssignedPassengerDetails } from "@/lib/rides";
 
 export async function GET(request: Request) {
   try {
-    const { supabase } = await requireDriver();
+    const { supabase } = await requireDriver(request);
     const rideId = requireUuid(
       new URL(request.url).searchParams.get("rideId"),
       "booking"

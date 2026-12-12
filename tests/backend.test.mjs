@@ -35,7 +35,11 @@ const pricing = loadTypeScript("lib/pricing.ts");
 const response = loadTypeScript("lib/api/response.ts", {
   "next/server": {
     NextResponse: {
-      json: (body, options) => ({ body, status: options?.status ?? 200 }),
+      json: (body, options) => ({
+        body,
+        headers: new Headers(),
+        status: options?.status ?? 200,
+      }),
     },
   },
 });
@@ -94,6 +98,12 @@ test("validates all required distance-based fares and calculates exact totals", 
       pricing.calculateFareBreakdown(category, 10).finalFare
     ),
     [450, 450, 850, 1300]
+  );
+  assert.deepEqual(
+    categories.map((category) =>
+      pricing.calculateFareBreakdown(category, 20).finalFare
+    ),
+    [800, 800, 1450, 2100]
   );
 });
 
@@ -353,8 +363,11 @@ test("driver API authorizes the authenticated driver's persisted profile only", 
       };
     },
   };
-  const testDriverApi = loadTypeScript("lib/api/driver.ts", {
-    "@/lib/supabase/server": { createClient: async () => supabase },
+  const testDriverApi = loadTypeScript("lib/api/auth.ts", {
+    "@/lib/supabase/server": {
+      createClient: async () => supabase,
+      createBearerClient: () => supabase,
+    },
     "./response": response,
   });
 
@@ -443,8 +456,11 @@ test("driver API rejects passenger roles and explains missing profiles", async (
         }),
       }),
     };
-    const api = loadTypeScript("lib/api/driver.ts", {
-      "@/lib/supabase/server": { createClient: async () => supabase },
+    const api = loadTypeScript("lib/api/auth.ts", {
+      "@/lib/supabase/server": {
+        createClient: async () => supabase,
+        createBearerClient: () => supabase,
+      },
       "./response": response,
     });
 
@@ -461,7 +477,892 @@ test("driver API rejects passenger roles and explains missing profiles", async (
   );
 });
 
-test("keeps nearby-driver RPC argument names aligned with migration 005", () => {
+test("supports a valid cookie session and validates a Bearer access token", async () => {
+  const profileQuery = (profile) => {
+    const builder = {
+      select: () => builder,
+      eq: (column, userId) => {
+        assert.equal(column, "id");
+        assert.equal(userId, "verified-auth-user");
+        return builder;
+      },
+      maybeSingle: async () => ({ data: profile, error: null }),
+    };
+    return builder;
+  };
+  const makeSupabase = (role) => ({
+    auth: {
+      getUser: async (...args) => ({
+        data: {
+          user: {
+            id: "verified-auth-user",
+            user_metadata: { role: "admin" },
+          },
+        },
+        error: null,
+        args,
+      }),
+    },
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "users");
+      return profileQuery({
+        id: "verified-auth-user",
+        role,
+        is_active: true,
+      });
+    },
+  });
+  let supabase;
+  const cookieSupabase = makeSupabase("passenger");
+  supabase = cookieSupabase;
+  const cookieApi = loadTypeScript("lib/api/auth.ts", {
+    "@/lib/supabase/server": {
+      createClient: async () => cookieSupabase,
+      createBearerClient: () => {
+        throw new Error("Cookie auth must not create a Bearer client.");
+      },
+    },
+    "./response": response,
+  });
+
+  const cookieContext = await cookieApi.requirePassenger(
+    new Request("https://trustgo.example/api/rides")
+  );
+  assert.equal(cookieContext.user.id, "verified-auth-user");
+  assert.equal(cookieContext.profile.role, "passenger");
+
+  let validatedToken;
+  const bearerSupabase = makeSupabase("driver");
+  supabase = bearerSupabase;
+  const bearerApi = loadTypeScript("lib/api/auth.ts", {
+    "@/lib/supabase/server": {
+      createClient: async () => {
+        throw new Error("Bearer auth must not fall back to cookies.");
+      },
+      createBearerClient: (token) => {
+        validatedToken = token;
+        return bearerSupabase;
+      },
+    },
+    "./response": response,
+  });
+
+  const bearerContext = await bearerApi.requireDriver(
+    new Request("https://trustgo.example/api/driver/rides", {
+      headers: {
+        authorization: "Bearer trusted-access-token",
+        "x-user-id": "attacker-user",
+        "x-user-role": "admin",
+      },
+    })
+  );
+  assert.equal(validatedToken, "trusted-access-token");
+  assert.equal(bearerContext.user.id, "verified-auth-user");
+  assert.equal(bearerContext.profile.role, "driver");
+  await assert.rejects(
+    bearerApi.requireAdmin(
+      new Request("https://trustgo.example/api/driver/rides", {
+        headers: {
+          authorization: "Bearer trusted-access-token",
+          "x-user-role": "admin",
+        },
+      })
+    ),
+    (error) => error.code === "ADMIN_REQUIRED" && error.status === 403
+  );
+});
+
+test("rejects missing, invalid, expired, and malformed authentication", async () => {
+  const loadApi = ({ authResult, createBearerClient } = {}) => {
+    const supabase = {
+      auth: {
+        getUser: async () => authResult ?? { data: { user: null }, error: null },
+      },
+    };
+    return loadTypeScript("lib/api/auth.ts", {
+      "@/lib/supabase/server": {
+        createClient: async () => supabase,
+        createBearerClient: createBearerClient ?? (() => supabase),
+      },
+      "./response": response,
+    });
+  };
+
+  const missingApi = loadApi();
+  await assert.rejects(
+    missingApi.requireAuthenticatedUser(
+      new Request("https://trustgo.example/api/rides")
+    ),
+    (error) => error.code === "AUTH_REQUIRED" && error.status === 401
+  );
+
+  for (const tokenError of [
+    { code: "invalid_token", message: "Invalid JWT" },
+    { code: "token_expired", message: "JWT expired" },
+  ]) {
+    const tokenApi = loadApi({
+      authResult: { data: { user: null }, error: tokenError },
+    });
+    await assert.rejects(
+      tokenApi.requireAuthenticatedUser(
+        new Request("https://trustgo.example/api/rides", {
+          headers: { authorization: "Bearer rejected-token" },
+        })
+      ),
+      (error) => error.code === "AUTH_REQUIRED" && error.status === 401
+    );
+  }
+
+  let createdBearerClient = false;
+  const malformedApi = loadApi({
+    createBearerClient: () => {
+      createdBearerClient = true;
+      throw new Error("Malformed token must be rejected before client creation.");
+    },
+  });
+  for (const authorization of ["Basic token", "Bearer", "Bearer token with-spaces"]) {
+    await assert.rejects(
+      malformedApi.requireAuthenticatedUser(
+        new Request("https://trustgo.example/api/rides", {
+          headers: { authorization },
+        })
+      ),
+      (error) => error.code === "AUTH_REQUIRED" && error.status === 401
+    );
+  }
+  assert.equal(createdBearerClient, false);
+});
+
+test("authorizes from the persisted active profile and rejects client role claims", async () => {
+  function apiForProfile(profile) {
+    const supabase = {
+      auth: {
+        getUser: async () => ({
+          data: {
+            user: {
+              id: "verified-auth-user",
+              user_metadata: { role: "admin" },
+            },
+          },
+          error: null,
+        }),
+      },
+      schema: () => supabase,
+      from: () => {
+        const builder = {
+          select: () => builder,
+          eq: (column, userId) => {
+            assert.equal(column, "id");
+            assert.equal(userId, "verified-auth-user");
+            return builder;
+          },
+          maybeSingle: async () => ({ data: profile, error: null }),
+        };
+        return builder;
+      },
+    };
+    return loadTypeScript("lib/api/auth.ts", {
+      "@/lib/supabase/server": {
+        createClient: async () => supabase,
+        createBearerClient: () => supabase,
+      },
+      "./response": response,
+    });
+  }
+
+  const passengerApi = apiForProfile({
+    id: "verified-auth-user",
+    role: "passenger",
+    is_active: true,
+  });
+  await assert.rejects(
+    passengerApi.requireAdmin(),
+    (error) => error.code === "ADMIN_REQUIRED" && error.status === 403
+  );
+  await assert.rejects(
+    passengerApi.requireDriver(),
+    (error) => error.code === "DRIVER_REQUIRED" && error.status === 403
+  );
+
+  const inactiveApi = apiForProfile({
+    id: "verified-auth-user",
+    role: "admin",
+    is_active: false,
+  });
+  await assert.rejects(
+    inactiveApi.requireAdmin(),
+    (error) => error.code === "ACCOUNT_INACTIVE" && error.status === 403
+  );
+
+  const adminApi = apiForProfile({
+    id: "verified-auth-user",
+    role: "admin",
+    is_active: true,
+  });
+  const adminContext = await adminApi.requireAdmin();
+  assert.equal(adminContext.profile.role, "admin");
+});
+
+test("keeps admin pages behind persisted admin authorization and scopes ride reads", () => {
+  const adminLayout = fs.readFileSync(
+    path.resolve(__dirname, "..", "app/admin/layout.tsx"),
+    "utf8"
+  );
+  const passengerRides = fs.readFileSync(
+    path.resolve(__dirname, "..", "app/api/rides/route.ts"),
+    "utf8"
+  );
+  const driverRides = fs.readFileSync(
+    path.resolve(__dirname, "..", "app/api/driver/rides/route.ts"),
+    "utf8"
+  );
+
+  assert.match(adminLayout, /await requireAdmin\(\)/);
+  assert.match(passengerRides, /\.eq\("passenger_id", user\.id\)/);
+  assert.match(driverRides, /\.eq\("driver_id", user\.id\)/);
+});
+
+test("every admin API requires the persisted admin authorization helper", async () => {
+  const adminRoutes = [
+    ["app/api/admin/overview/route.ts", "GET"],
+    ["app/api/admin/users/route.ts", "GET"],
+    ["app/api/admin/users/status/route.ts", "PATCH"],
+    ["app/api/admin/drivers/route.ts", "GET"],
+    ["app/api/admin/drivers/decision/route.ts", "PATCH"],
+    ["app/api/admin/drivers/document-url/route.ts", "GET"],
+    ["app/api/admin/rides/route.ts", "GET"],
+  ];
+
+  for (const [file, method] of adminRoutes) {
+    let authorizedRequest;
+    const route = loadTypeScript(file, {
+      "@/lib/api/auth": {
+        requireAdmin: async (request) => {
+          authorizedRequest = request;
+          throw new response.ApiError(
+            "AUTH_REQUIRED",
+            "Please sign in to continue.",
+            401
+          );
+        },
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": {
+        REQUIRED_DRIVER_DOCUMENT_TYPES: [],
+        DRIVER_DOCUMENT_SIGNED_URL_SECONDS: 60,
+      },
+      "@/lib/supabase/driver-verification-storage": {
+        createPrivateDriverDocumentSignedUrl: async () => ({
+          data: { signedUrl: "https://storage.example/signed" },
+          error: null,
+        }),
+      },
+    });
+    const request = new Request(`https://trustgo.example/${file}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: method === "PATCH" ? "{}" : undefined,
+    });
+    const result = await route[method](request);
+    assert.equal(authorizedRequest, request, `${file} must pass its Request to requireAdmin`);
+    assert.equal(result.status, 401, `${file} must reject unauthenticated access`);
+  }
+});
+
+test("driver verification APIs reject non-driver access before reading or signing documents", async () => {
+  const protectedRoutes = [
+    ["app/api/driver/verification/route.ts", "GET"],
+    ["app/api/driver/verification/documents/route.ts", "GET"],
+    ["app/api/driver/verification/documents/route.ts", "POST"],
+  ];
+
+  for (const [file, method] of protectedRoutes) {
+    const route = loadTypeScript(file, {
+      "@/lib/api/driver": {
+        requireDriver: async () => {
+          throw new response.ApiError(
+            "DRIVER_REQUIRED",
+            "Driver access is required.",
+            403
+          );
+        },
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": {
+        DRIVER_DOCUMENT_BUCKET: "trustgo-driver-verification",
+        DRIVER_DOCUMENT_MAX_SIZE: 10 * 1024 * 1024,
+        DRIVER_DOCUMENT_SIGNED_URL_SECONDS: 60,
+        isDriverDocumentType: () => true,
+      },
+      "@/lib/supabase/driver-verification-storage": {
+        createPrivateDriverDocumentSignedUrl: async () => {
+          throw new Error("Unauthorized access must not sign documents.");
+        },
+        uploadPrivateDriverDocument: async () => {
+          throw new Error("Unauthorized access must not upload documents.");
+        },
+        removePrivateDriverDocument: async () => ({ error: null }),
+      },
+    });
+    const request = new Request("https://trustgo.example/api/driver/verification", {
+      method,
+    });
+    const result = await route[method](request);
+    assert.equal(result.status, 403, `${file} ${method} must enforce driver authorization`);
+  }
+});
+
+test("driver document signed URLs require document ownership and are not cacheable", async () => {
+  const filters = [];
+  let signedPath;
+  const query = {
+    select: () => query,
+    eq: (column, value) => {
+      filters.push([column, value]);
+      return query;
+    },
+    maybeSingle: async () => ({
+      data: { id: "document-id", storage_path: "driver/application/cnic_front/file.jpg" },
+      error: null,
+    }),
+  };
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "driver_verification_documents");
+      return query;
+    },
+  };
+  const route = loadTypeScript(
+    "app/api/driver/verification/documents/route.ts",
+    {
+      "@/lib/api/driver": {
+        requireDriver: async () => ({
+          supabase,
+          user: { id: "owned-driver-id" },
+        }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": {
+        DRIVER_DOCUMENT_BUCKET: "trustgo-driver-verification",
+        DRIVER_DOCUMENT_MAX_SIZE: 10 * 1024 * 1024,
+        DRIVER_DOCUMENT_SIGNED_URL_SECONDS: 60,
+        isDriverDocumentType: () => true,
+      },
+      "@/lib/supabase/driver-verification-storage": {
+        createPrivateDriverDocumentSignedUrl: async (path) => {
+          signedPath = path;
+          return {
+            data: { signedUrl: "https://storage.example/private-document" },
+            error: null,
+          };
+        },
+        uploadPrivateDriverDocument: async () => ({ error: null }),
+        removePrivateDriverDocument: async () => ({ error: null }),
+      },
+    }
+  );
+
+  const result = await route.GET(
+    new Request(
+      "https://trustgo.example/api/driver/verification/documents?documentId=11111111-1111-4111-8111-111111111111"
+    )
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(signedPath, "driver/application/cnic_front/file.jpg");
+  assert.ok(filters.some(([column, value]) => column === "driver_id" && value === "owned-driver-id"));
+});
+
+test("driver document upload rejects forged MIME signatures before storage access", async () => {
+  let storageUploadAttempted = false;
+  const supabase = {
+    schema: () => supabase,
+    from: () => {
+      throw new Error("Invalid file signatures must be rejected before database access.");
+    },
+  };
+  const route = loadTypeScript(
+    "app/api/driver/verification/documents/route.ts",
+    {
+      "@/lib/api/driver": {
+        requireDriver: async () => ({
+          supabase,
+          user: { id: "driver-id" },
+        }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": {
+        DRIVER_DOCUMENT_BUCKET: "trustgo-driver-verification",
+        DRIVER_DOCUMENT_MAX_SIZE: 10 * 1024 * 1024,
+        DRIVER_DOCUMENT_SIGNED_URL_SECONDS: 60,
+        isDriverDocumentType: (value) => value === "cnic_front",
+      },
+      "@/lib/supabase/driver-verification-storage": {
+        uploadPrivateDriverDocument: async () => {
+          storageUploadAttempted = true;
+          return { error: null };
+        },
+        removePrivateDriverDocument: async () => ({ error: null }),
+        createPrivateDriverDocumentSignedUrl: async () => ({
+          data: { signedUrl: "https://storage.example/private-document" },
+          error: null,
+        }),
+      },
+    }
+  );
+  const formData = new FormData();
+  formData.set("vehicleId", "11111111-1111-4111-8111-111111111111");
+  formData.set("documentType", "cnic_front");
+  formData.set("file", new File(["not a JPEG"], "forged.jpg", { type: "image/jpeg" }));
+
+  const result = await route.POST(
+    new Request("https://trustgo.example/api/driver/verification/documents", {
+      method: "POST",
+      body: formData,
+    })
+  );
+  assert.equal(result.status, 400);
+  assert.equal(storageUploadAttempted, false);
+});
+
+test("admin verification decisions require rejection reasons and required documents", async () => {
+  const queries = [];
+  let rpcCall;
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      const query = {
+        select: () => query,
+        eq: (column, value) => {
+          queries.push([table, column, value]);
+          return query;
+        },
+        maybeSingle: async () => ({
+          data: { id: "application-id", status: "pending" },
+          error: null,
+        }),
+        then: (resolve, reject) =>
+          Promise.resolve({
+            data: [
+              { document_type: "cnic_front" },
+              { document_type: "cnic_back" },
+            ],
+            error: null,
+          }).then(resolve, reject),
+      };
+      return query;
+    },
+    rpc: async (functionName, arguments_) => {
+      rpcCall = [functionName, arguments_];
+      return { data: { id: "application-id", status: "rejected" }, error: null };
+    },
+  };
+  const route = loadTypeScript("app/api/admin/drivers/decision/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({ supabase, user: { id: "admin-id" } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/driver-verification": {
+      REQUIRED_DRIVER_DOCUMENT_TYPES: [
+        "cnic_front",
+        "cnic_back",
+        "driving_license",
+        "vehicle_registration",
+        "vehicle_photo",
+        "profile_photo",
+      ],
+    },
+  });
+
+  const noReason = await route.PATCH(
+    new Request("https://trustgo.example/api/admin/drivers/decision", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        applicationId: "11111111-1111-4111-8111-111111111111",
+        decision: "rejected",
+      }),
+    })
+  );
+  assert.equal(noReason.status, 400);
+  assert.equal(queries.length, 0);
+
+  const missingDocuments = await route.PATCH(
+    new Request("https://trustgo.example/api/admin/drivers/decision", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        applicationId: "11111111-1111-4111-8111-111111111111",
+        decision: "approved",
+      }),
+    })
+  );
+  assert.equal(missingDocuments.status, 409);
+  assert.equal(rpcCall, undefined);
+
+  const rejected = await route.PATCH(
+    new Request("https://trustgo.example/api/admin/drivers/decision", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        applicationId: "11111111-1111-4111-8111-111111111111",
+        decision: "rejected",
+        rejectionReason: "Please upload a clearer license image.",
+      }),
+    })
+  );
+  assert.equal(rejected.status, 200);
+  assert.equal(rejected.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual(rpcCall, [
+    "review_driver_verification_application",
+    {
+      p_application_id: "11111111-1111-4111-8111-111111111111",
+      p_decision: "rejected",
+      p_rejection_reason: "Please upload a clearer license image.",
+    },
+  ]);
+});
+
+test("admin user listing searches name or email and applies role and active filters", async () => {
+  const users = [
+    {
+      id: "driver-id",
+      full_name: "Aisha Khan",
+      email: "aisha@example.com",
+      role: "driver",
+      is_active: true,
+    },
+    {
+      id: "passenger-id",
+      full_name: "Aisha Other",
+      email: "other@example.com",
+      role: "passenger",
+      is_active: true,
+    },
+  ];
+  const queryCalls = [];
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "users");
+      const filters = [];
+      let searchFilter;
+      const query = {
+        select: (columns) => {
+          queryCalls.push(["select", columns]);
+          return query;
+        },
+        order: () => query,
+        limit: () => query,
+        eq: (column, value) => {
+          filters.push([column, value]);
+          queryCalls.push(["eq", column, value]);
+          return query;
+        },
+        ilike: (column, value) => {
+          searchFilter = [column, value];
+          queryCalls.push(["ilike", column, value]);
+          return query;
+        },
+        then: (resolve, reject) => {
+          const [column, pattern] = searchFilter ?? [];
+          const needle = String(pattern).slice(1, -1).toLowerCase();
+          const data = users.filter(
+            (profile) =>
+              filters.every(([key, value]) => profile[key] === value) &&
+              String(profile[column] ?? "").toLowerCase().includes(needle)
+          );
+          return Promise.resolve({ data, error: null }).then(resolve, reject);
+        },
+      };
+      return query;
+    },
+  };
+  const route = loadTypeScript("app/api/admin/users/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({
+        supabase,
+        user: { id: "admin-id" },
+      }),
+    },
+    "@/lib/api/response": response,
+  });
+
+  const result = await route.GET(
+    new Request(
+      "https://trustgo.example/api/admin/users?q=Aisha&role=driver&active=true"
+    )
+  );
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.data.users.map(({ id }) => id), ["driver-id"]);
+  assert.equal(result.body.data.currentAdminId, "admin-id");
+  assert.ok(queryCalls.some((call) => call[0] === "eq" && call[1] === "role"));
+  assert.ok(queryCalls.some((call) => call[0] === "eq" && call[1] === "is_active"));
+  assert.ok(queryCalls.some((call) => call[0] === "ilike" && call[1] === "full_name"));
+  assert.ok(queryCalls.some((call) => call[0] === "ilike" && call[1] === "email"));
+});
+
+test("admin account status updates only is_active and cannot target the current admin", async () => {
+  const updates = [];
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "users");
+      let targetId;
+      let updateValue;
+      const query = {
+        update: (value) => {
+          updateValue = value;
+          return query;
+        },
+        eq: (column, value) => {
+          assert.equal(column, "id");
+          targetId = value;
+          return query;
+        },
+        select: () => query,
+        maybeSingle: async () => {
+          updates.push({ targetId, updateValue });
+          return {
+            data: {
+              id: targetId,
+              full_name: "Driver Name",
+              email: "driver@example.com",
+              role: "driver",
+              is_active: updateValue.is_active,
+            },
+            error: null,
+          };
+        },
+      };
+      return query;
+    },
+  };
+  const route = loadTypeScript("app/api/admin/users/status/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({
+        supabase,
+        user: { id: "11111111-1111-4111-8111-111111111111" },
+      }),
+    },
+    "@/lib/api/validation": validation,
+    "@/lib/api/response": response,
+  });
+
+  const selfResult = await route.PATCH(
+    new Request("https://trustgo.example/api/admin/users/status", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        userId: "11111111-1111-4111-8111-111111111111",
+        isActive: false,
+        role: "passenger",
+      }),
+    })
+  );
+  assert.equal(selfResult.status, 403);
+  assert.equal(updates.length, 0);
+
+  const otherResult = await route.PATCH(
+    new Request("https://trustgo.example/api/admin/users/status", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        userId: "22222222-2222-4222-8222-222222222222",
+        isActive: false,
+        role: "admin",
+      }),
+    })
+  );
+  assert.equal(otherResult.status, 200);
+  assert.deepEqual(updates, [
+    {
+      targetId: "22222222-2222-4222-8222-222222222222",
+      updateValue: { is_active: false },
+    },
+  ]);
+
+  const activationResult = await route.PATCH(
+    new Request("https://trustgo.example/api/admin/users/status", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        userId: "22222222-2222-4222-8222-222222222222",
+        isActive: true,
+      }),
+    })
+  );
+  assert.equal(activationResult.status, 200);
+  assert.deepEqual(updates[1], {
+    targetId: "22222222-2222-4222-8222-222222222222",
+    updateValue: { is_active: true },
+  });
+});
+
+test("passenger ride reads only return records owned by the authenticated user", async () => {
+  let scopedPassengerId;
+  const query = {
+    select: () => query,
+    eq: (column, userId) => {
+      assert.equal(column, "passenger_id");
+      scopedPassengerId = userId;
+      return query;
+    },
+    order: async () => ({
+      data: [{ id: "owned-ride" }],
+      error: null,
+    }),
+  };
+  const supabase = {
+    from: (table) => {
+      assert.equal(table, "rides");
+      return query;
+    },
+  };
+  const route = loadTypeScript("app/api/rides/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async (request) => {
+        assert.equal(
+          request.headers.get("authorization"),
+          "Bearer valid-passenger-token"
+        );
+        return {
+          supabase,
+          user: { id: "authenticated-passenger" },
+        };
+      },
+    },
+    "@/lib/api/response": response,
+  });
+
+  const result = await route.GET(
+    new Request("https://trustgo.example/api/rides", {
+      headers: { authorization: "Bearer valid-passenger-token" },
+    })
+  );
+  assert.equal(scopedPassengerId, "authenticated-passenger");
+  assert.deepEqual(result.body.data.rides, [{ id: "owned-ride" }]);
+});
+
+test("a passenger cannot update a driver profile", async () => {
+  let profileUpdateAttempted = false;
+  const supabase = {
+    auth: {
+      getUser: async () => ({
+        data: { user: { id: "authenticated-passenger" } },
+        error: null,
+      }),
+    },
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "users");
+      const builder = {
+        select: () => builder,
+        eq: () => builder,
+        maybeSingle: async () => ({
+          data: {
+            id: "authenticated-passenger",
+            role: "passenger",
+            is_active: true,
+          },
+          error: null,
+        }),
+        update: () => {
+          profileUpdateAttempted = true;
+          return builder;
+        },
+      };
+      return builder;
+    },
+  };
+  const authApi = loadTypeScript("lib/api/auth.ts", {
+    "@/lib/supabase/server": {
+      createClient: async () => supabase,
+      createBearerClient: () => supabase,
+    },
+    "./response": response,
+  });
+  const route = loadTypeScript("app/api/driver/profile/route.ts", {
+    "@/lib/api/driver": { requireDriver: authApi.requireDriver },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const result = await route.PUT(
+    new Request("https://trustgo.example/api/driver/profile", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ gender: "female", role: "admin" }),
+    })
+  );
+  assert.equal(result.status, 403);
+  assert.equal(result.body.error.code, "DRIVER_REQUIRED");
+  assert.equal(profileUpdateAttempted, false);
+});
+
+test("does not use service-role credentials in the Supabase browser client", () => {
+  const browserClient = fs.readFileSync(
+    path.resolve(__dirname, "..", "lib/supabase/client.ts"),
+    "utf8"
+  );
+  const serverClient = fs.readFileSync(
+    path.resolve(__dirname, "..", "lib/supabase/server.ts"),
+    "utf8"
+  );
+  const storageHelper = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "lib/supabase/driver-verification-storage.ts"
+    ),
+    "utf8"
+  );
+
+  assert.match(browserClient, /NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY/);
+  assert.doesNotMatch(browserClient, /SERVICE_ROLE|service_role/i);
+  assert.doesNotMatch(serverClient, /SERVICE_ROLE|service_role/i);
+  assert.match(storageHelper, /import ["']server-only["']/);
+  assert.match(storageHelper, /process\.env\.SUPABASE_SERVICE_ROLE_KEY/);
+  assert.doesNotMatch(storageHelper, /NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY/);
+});
+
+test("driver verification migration keeps the bucket private and forbids direct client uploads", () => {
+  const migration = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "supabase/migrations/008_driver_verification_workflow.sql"
+    ),
+    "utf8"
+  );
+
+  assert.match(migration, /'trustgo-driver-verification'[\s\S]*?false/);
+  assert.match(migration, /CREATE POLICY "driver_verification_storage_select_owner_or_admin"/);
+  assert.doesNotMatch(
+    migration,
+    /CREATE POLICY "driver_verification_storage_insert_owner_pending"/
+  );
+  assert.match(migration, /review_driver_verification_application/);
+  assert.match(migration, /An approved driver application and verified vehicle are required to go online/);
+  assert.match(migration, /AS RESTRICTIVE/);
+  assert.match(
+    migration,
+    /REVOKE ALL ON FUNCTION public\.get_nearby_available_drivers_for_category/
+  );
+  assert.doesNotMatch(
+    migration,
+    /CREATE OR REPLACE FUNCTION public\.get_nearby_available_drivers_for_category/
+  );
+});
+
+test("keeps approved nearby-driver RPC argument names aligned with migration 008", () => {
   const routeSource = fs.readFileSync(
     path.resolve(__dirname, "..", "app/api/rides/nearby/route.ts"),
     "utf8"
@@ -470,15 +1371,15 @@ test("keeps nearby-driver RPC argument names aligned with migration 005", () => 
     path.resolve(
       __dirname,
       "..",
-      "supabase/migrations/005_driver_portal_workflow.sql"
+      "supabase/migrations/008_driver_verification_workflow.sql"
     ),
     "utf8"
   );
   const call = routeSource.match(
-    /get_nearby_available_drivers_for_category[\s\S]*?\{([\s\S]*?)\n\s*\}\s*\)/
+    /get_nearby_approved_available_drivers_for_category[\s\S]*?\{([\s\S]*?)\n\s*\}\s*\)/
   );
   const signature = migrationSource.match(
-    /CREATE OR REPLACE FUNCTION public\.get_nearby_available_drivers_for_category\(([\s\S]*?)\)\s*RETURNS TABLE/
+    /CREATE OR REPLACE FUNCTION public\.get_nearby_approved_available_drivers_for_category\(([\s\S]*?)\)\s*RETURNS TABLE/
   );
 
   assert.ok(call);
@@ -519,6 +1420,12 @@ test("never returns technical errors in the structured API response", () => {
 
 test("booking calculates fare from server fare rows and route distance", async () => {
   let insertedRide;
+  let insertCount = 0;
+  let routePayload = {
+    code: "Ok",
+    routes: [{ distance: 10000, duration: 600 }],
+  };
+  let fetchError;
   const supabase = {
     from(table) {
       if (table === "ride_fare_configs") {
@@ -534,12 +1441,13 @@ test("booking calculates fare from server fare rows and route distance", async (
         return {
           insert(ride) {
             insertedRide = ride;
+            insertCount += 1;
             return {
               select() {
                 return this;
               },
               single: async () => ({
-                data: { id: "ride-1", ...ride },
+                data: { id: `ride-${insertCount}`, ...ride },
                 error: null,
               }),
             };
@@ -560,34 +1468,39 @@ test("booking calculates fare from server fare rows and route distance", async (
     "@/lib/api/response": response,
     "@/lib/geo": {
       haversineDistanceKm: () => 8,
-      estimateFallbackDurationMinutes: () => 10,
     },
     "@/lib/pricing": pricing,
     "next/server": {},
   });
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({
-    ok: true,
-    json: async () => ({
-      routes: [{ distance: 10000, duration: 600 }],
-    }),
-  });
+  globalThis.fetch = async () => {
+    if (fetchError) throw fetchError;
+    return {
+      ok: true,
+      json: async () => routePayload,
+    };
+  };
 
   try {
-    const result = await bookingRoute.POST({
+    const makeRequest = (rideCategory, includeUntrustedValues = false) => ({
       json: async () => ({
         pickup: { name: "Origin", lat: 31.5, lng: 74.3 },
         destination: { name: "Destination", lat: 31.6, lng: 74.4 },
-        rideCategory: "Standard",
+        rideCategory,
         paymentMethod: "cash",
-        passengerId: "untrusted-passenger",
-        distanceKm: 999,
-        baseFare: 1,
-        ratePerKm: 1,
-        estimatedFare: 1,
-        finalFare: 1,
+        ...(includeUntrustedValues
+          ? {
+              passengerId: "untrusted-passenger",
+              distanceKm: 999,
+              baseFare: 1,
+              ratePerKm: 1,
+              estimatedFare: 1,
+              finalFare: 1,
+            }
+          : {}),
       }),
     });
+    const result = await bookingRoute.POST(makeRequest("Standard", true));
 
     assert.equal(result.status, 201);
     assert.equal(insertedRide.passenger_id, "authenticated-passenger");
@@ -597,6 +1510,52 @@ test("booking calculates fare from server fare rows and route distance", async (
     assert.equal(insertedRide.additional_fare, 350);
     assert.equal(insertedRide.estimated_fare, 450);
     assert.equal(insertedRide.final_fare, 450);
+
+    const expectedFares = {
+      "Women Driver": 450,
+      Premium: 850,
+      SUV: 1300,
+    };
+    for (const [rideCategory, expectedFare] of Object.entries(expectedFares)) {
+      const categoryResult = await bookingRoute.POST(makeRequest(rideCategory));
+      assert.equal(categoryResult.status, 201);
+      assert.equal(insertedRide.ride_category, rideCategory);
+      assert.equal(insertedRide.distance_km, 10);
+      assert.equal(insertedRide.final_fare, expectedFare);
+    }
+
+    routePayload = {
+      code: "Ok",
+      routes: [{ distance: 20000, duration: 1200 }],
+    };
+    const longerRouteResult = await bookingRoute.POST(makeRequest("Standard"));
+    assert.equal(longerRouteResult.status, 201);
+    assert.equal(insertedRide.distance_km, 20);
+    assert.equal(insertedRide.final_fare, 800);
+
+    const invalidRouteResponses = [
+      { code: "NoRoute", routes: [{ distance: 10000, duration: 600 }] },
+      { code: "Ok", routes: [] },
+      { code: "Ok", routes: [{ distance: 10000, duration: 0 }] },
+      { code: "Ok", routes: [{ distance: 0, duration: 600 }] },
+    ];
+    const originalConsoleError = console.error;
+    console.error = () => {};
+    try {
+      for (const invalidPayload of invalidRouteResponses) {
+        routePayload = invalidPayload;
+        const invalidResult = await bookingRoute.POST(makeRequest("Standard"));
+        assert.equal(invalidResult.status, 502);
+        assert.equal(invalidResult.body.error.code, "ROUTE_UNAVAILABLE");
+      }
+      fetchError = new Error("route service unavailable");
+      const unavailableResult = await bookingRoute.POST(makeRequest("Standard"));
+      assert.equal(unavailableResult.status, 502);
+      assert.equal(unavailableResult.body.error.code, "ROUTE_UNAVAILABLE");
+      assert.equal(insertCount, 5);
+    } finally {
+      console.error = originalConsoleError;
+    }
   } finally {
     globalThis.fetch = originalFetch;
   }

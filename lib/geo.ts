@@ -42,11 +42,6 @@ export function haversineDistanceKm(
   return Number((EARTH_RADIUS_KM * c).toFixed(2));
 }
 
-export function estimateFallbackDurationMinutes(distanceKm: number): number {
-  // Average urban speed ~28 km/h for Lahore traffic fallback.
-  return Math.max(2, Math.ceil((distanceKm / 28) * 60));
-}
-
 export function formatRelativeTime(isoTimestamp: string): string {
   const parsed = Date.parse(isoTimestamp);
   if (Number.isNaN(parsed)) return "just now";

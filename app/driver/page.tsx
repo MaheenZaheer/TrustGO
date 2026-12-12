@@ -45,6 +45,12 @@ type DriverLocationRecord = {
   updated_at: string;
 };
 
+type DriverVerificationApplication = {
+  id: string;
+  status: "pending" | "approved" | "rejected";
+  rejection_reason: string | null;
+};
+
 export default function DriverDashboardPage() {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -52,6 +58,9 @@ export default function DriverDashboardPage() {
   const [userId, setUserId] = useState("");
   const [profile, setProfile] = useState<DriverProfile | null>(null);
   const [vehicle, setVehicle] = useState<VehicleRecord | null>(null);
+  const [verificationApplication, setVerificationApplication] =
+    useState<DriverVerificationApplication | null>(null);
+  const [verificationLoaded, setVerificationLoaded] = useState(false);
   const [locationRow, setLocationRow] = useState<DriverLocationRecord | null>(
     null
   );
@@ -279,6 +288,28 @@ export default function DriverDashboardPage() {
         if (dashboard.issues?.length) {
           setError(dashboard.issues.join(" "));
         }
+
+        try {
+          const verificationResponse = await fetch("/api/driver/verification", {
+            cache: "no-store",
+          });
+          const verification = await readApiResponse<{
+            application: DriverVerificationApplication | null;
+          }>(verificationResponse);
+          if (active) {
+            setVerificationApplication(verification.application);
+            setVerificationLoaded(true);
+          }
+        } catch {
+          if (active) {
+            setVerificationApplication(null);
+            setVerificationLoaded(true);
+            setError(
+              "Your verification status could not be checked. You cannot go online until it is available."
+            );
+          }
+        }
+        if (!active) return;
 
         if (dashboard.vehicle) {
           const v = dashboard.vehicle;
@@ -737,13 +768,24 @@ export default function DriverDashboardPage() {
             <button
               type="button"
               onClick={handleToggleOnline}
-              disabled={!vehicle?.is_verified || !profile.is_active}
+              disabled={
+                !isOnline &&
+                (!vehicle?.is_verified ||
+                  !profile.is_active ||
+                  verificationApplication?.status !== "approved")
+              }
               title={
-                !profile.is_active
+                isOnline
+                  ? undefined
+                  : !profile.is_active
                   ? "Your driver account is inactive."
                   : !vehicle?.is_verified
                   ? "A verified vehicle is required to go online."
-                  : undefined
+                  : !verificationLoaded
+                    ? "Driver verification status is being checked."
+                    : verificationApplication?.status !== "approved"
+                      ? "An approved driver verification application is required to go online."
+                      : undefined
               }
               className={`rounded-xl px-4 py-2.5 text-sm font-bold text-white transition ${
                 isOnline
@@ -797,7 +839,7 @@ export default function DriverDashboardPage() {
           </div>
         )}
 
-        <section className="mb-6 grid gap-3 sm:grid-cols-3">
+        <section className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
               Vehicle verification
@@ -805,6 +847,20 @@ export default function DriverDashboardPage() {
             <p className="mt-1 font-bold">
               {vehicle?.is_verified ? "Verified" : "Pending verification"}
             </p>
+          </div>
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Driver application
+            </p>
+            <p className="mt-1 font-bold capitalize">
+              {verificationApplication?.status ?? "Not submitted"}
+            </p>
+            <Link
+              href="/driver/verification"
+              className="mt-2 inline-block text-xs font-semibold text-[#078879] underline"
+            >
+              View or submit documents
+            </Link>
           </div>
           <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">

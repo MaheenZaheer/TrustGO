@@ -11,7 +11,7 @@ const MAX_RADIUS_KM = 100;
 
 export async function GET(request: Request) {
   try {
-    const { supabase } = await requirePassenger();
+    const { supabase } = await requirePassenger(request);
     const params = new URL(request.url).searchParams;
     const { lat, lng } = requireCoordinatePair(
       requireQueryNumber(params.get("lat"), "pickup latitude"),
@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     const rideCategory = requireRideCategory(params.get("rideCategory"));
 
     const { data, error } = await supabase.rpc(
-      "get_nearby_available_drivers_for_category",
+      "get_nearby_approved_available_drivers_for_category",
       {
         p_lat: lat,
         p_lng: lng,

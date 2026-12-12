@@ -626,6 +626,7 @@ export default function PassengerPage() {
         }
 
         const result = (await response.json()) as {
+          code?: string;
           routes?: Array<{
             distance: number;
             duration: number;
@@ -634,9 +635,12 @@ export default function PassengerPage() {
         };
         const route = result.routes?.[0];
         if (
+          result.code !== "Ok" ||
           !route ||
           !Number.isFinite(route.distance) ||
           route.distance <= 0 ||
+          !Number.isFinite(route.duration) ||
+          route.duration <= 0 ||
           !route.geometry?.coordinates?.length
         ) {
           throw new Error("No driving route was found.");

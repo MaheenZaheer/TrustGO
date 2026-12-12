@@ -9,7 +9,7 @@ import {
   requireRouteDistance,
 } from "@/lib/api/validation";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
-import { estimateFallbackDurationMinutes, haversineDistanceKm } from "@/lib/geo";
+import { haversineDistanceKm } from "@/lib/geo";
 import {
   calculateFareBreakdown,
   findRideCategory,
@@ -45,25 +45,30 @@ async function computeAuthoritativeRouteMetrics(
       throw new Error(`Route provider returned HTTP ${response.status}.`);
     }
 
-    const payload = (await response.json()) as {
-      routes?: Array<{ distance?: number; duration?: number }>;
-    };
+    const payload: unknown = await response.json();
+    if (
+      !isRecord(payload) ||
+      payload.code !== "Ok" ||
+      !Array.isArray(payload.routes)
+    ) {
+      throw new Error("Route provider returned an invalid route response.");
+    }
+
     const route = payload.routes?.[0];
     if (
-      !route ||
+      !isRecord(route) ||
       typeof route.distance !== "number" ||
-      !Number.isFinite(route.distance)
+      !Number.isFinite(route.distance) ||
+      route.distance <= 0 ||
+      typeof route.duration !== "number" ||
+      !Number.isFinite(route.duration) ||
+      route.duration <= 0
     ) {
-      throw new Error("Route provider returned no valid route distance.");
+      throw new Error("Route provider returned invalid route metrics.");
     }
 
     const rawDistanceKm = route.distance / 1000;
-    const durationMinutes =
-      typeof route.duration === "number" &&
-      Number.isFinite(route.duration) &&
-      route.duration > 0
-        ? Math.max(1, Math.ceil(route.duration / 60))
-        : estimateFallbackDurationMinutes(rawDistanceKm);
+    const durationMinutes = Math.max(1, Math.ceil(route.duration / 60));
 
     return { distanceKm: rawDistanceKm, durationMinutes };
   } finally {
@@ -73,7 +78,7 @@ async function computeAuthoritativeRouteMetrics(
 
 export async function POST(request: NextRequest) {
   try {
-    const { supabase, user } = await requirePassenger();
+    const { supabase, user } = await requirePassenger(request);
 
     let body: unknown;
     try {

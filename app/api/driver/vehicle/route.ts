@@ -21,7 +21,7 @@ function requireVehicleText(value: unknown, label: string, maxLength: number) {
 
 export async function PUT(request: Request) {
   try {
-    const { supabase, user } = await requireDriver();
+    const { supabase, user } = await requireDriver(request);
     let body: unknown;
     try {
       body = await request.json();

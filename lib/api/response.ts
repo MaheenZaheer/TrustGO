@@ -2,8 +2,11 @@ import { NextResponse } from "next/server";
 
 export type ApiErrorCode =
   | "AUTH_REQUIRED"
+  | "PROFILE_REQUIRED"
+  | "ACCOUNT_INACTIVE"
   | "PASSENGER_REQUIRED"
   | "DRIVER_REQUIRED"
+  | "ADMIN_REQUIRED"
   | "VEHICLE_NOT_FOUND"
   | "INVALID_REQUEST"
   | "FARE_CONFIG_INVALID"
@@ -28,6 +31,12 @@ export class ApiError extends Error {
 
 export function apiSuccess<T>(data: T, status = 200) {
   return NextResponse.json({ success: true, data }, { status });
+}
+
+export function apiPrivateSuccess<T>(data: T, status = 200) {
+  const response = apiSuccess(data, status);
+  response.headers.set("Cache-Control", "private, no-store");
+  return response;
 }
 
 export function apiErrorResponse(error: unknown, context: string) {

@@ -49,6 +49,8 @@ Run the SQL files in **Supabase Dashboard > SQL Editor**, in this order:
 6. [`004_reconcile_passenger_fare_config.sql`](./supabase/migrations/004_reconcile_passenger_fare_config.sql)
 7. [`005_driver_portal_workflow.sql`](./supabase/migrations/005_driver_portal_workflow.sql)
 8. [`006_auth_user_profiles.sql`](./supabase/migrations/006_auth_user_profiles.sql)
+9. [`007_admin_management_access.sql`](./supabase/migrations/007_admin_management_access.sql)
+10. [`008_driver_verification_workflow.sql`](./supabase/migrations/008_driver_verification_workflow.sql)
 
 Run one file at a time and wait for it to finish before starting the next. Let each `000_..._enum_values.sql` file commit before running migrations that use those labels; PostgreSQL does not allow a newly added enum value to be used in the transaction that added it. These migrations preserve existing rides and users; the pricing migration deactivates legacy fare categories but does not delete their records.
 
@@ -90,3 +92,13 @@ WHERE public.users.role::text IN ('passenger', 'driver');
 ```
 
 This only modifies the profile for the specified Auth user and will not overwrite an admin role. Do not use client-supplied metadata as proof of a user's role.
+
+Migration 007 adds read access for active persisted admins to the `users`, `vehicles`, and `rides` tables without changing access for ordinary users. It requires migration 005's `is_driver_verification_admin()` function and RLS enabled on all three tables, and stops if the expected columns do not match. Apply it only after reviewing the live schema.
+
+Migration 008 is a review-only proposal for private driver verification submissions. It does not alter or assume the existing `verification_status` enum. It creates application/document tables with their own constrained text statuses, a private `trustgo-driver-verification` bucket, restricted Storage read policies, and server-side eligibility checks. It requires the driver tables/functions from migration 005, the admin helper from migration 005, and RLS on the existing user, vehicle, ride, driver-location, and Storage tables. It also checks for broad existing Storage object policies and stops for manual review if any could expose or accept uploads to the proposed bucket. Rather than replacing the existing ride-matching functions, it adds approval-aware checks, a new approved-driver nearby RPC, and restrictive ride policies; the old nearby RPC is revoked so it cannot bypass verification. Deploy the matching API code with the migration. Do not execute it until the live schema and Storage policies have been reviewed by an administrator. This repository has not been connected to the live Supabase project.
+
+Authenticated clients have no direct Storage upload policy for this bucket. Uploads go through the authenticated API, which checks ownership, size, MIME type, and file signature before using the server-only Storage helper. Configure `SUPABASE_SERVICE_ROLE_KEY` only in the server environment for these narrowly scoped Storage operations; never prefix it with `NEXT_PUBLIC_` or send it to a browser. Database reads and decisions continue to use the caller's authenticated Supabase client and RLS. Document viewing requires an owner/admin check and returns a signed URL that expires after 60 seconds. A profile photo or optional selfie is not treated as legal identity or liveness proof.
+
+## API authentication
+
+The web application continues to authenticate with its Supabase SSR cookies. Protected API routes also accept a Supabase access token in `Authorization: Bearer <access-token>` for future mobile clients. The server validates the token with Supabase Auth and reads the active role from the matching `public.users` profile; client-supplied IDs, roles, and signup metadata are not authorization sources. Both clients use the same Supabase project and the existing `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` configuration. Ordinary user-scoped database API requests do not need a service-role key.

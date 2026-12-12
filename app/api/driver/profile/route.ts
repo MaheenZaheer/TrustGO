@@ -4,9 +4,9 @@ import { isRecord } from "@/lib/api/validation";
 
 const ALLOWED_GENDERS = ["female", "male"] as const;
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
-    const { supabase, user } = await requireDriver();
+    const { supabase, user } = await requireDriver(request);
     const [profileResult, vehicleResult, locationResult] = await Promise.all([
       supabase
         .schema("public")
@@ -90,7 +90,7 @@ export async function GET() {
 
 export async function PUT(request: Request) {
   try {
-    const { supabase, user } = await requireDriver();
+    const { supabase, user } = await requireDriver(request);
     let body: unknown;
     try {
       body = await request.json();

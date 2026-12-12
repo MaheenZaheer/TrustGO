@@ -4,7 +4,7 @@ import { isRecord, requireUuid } from "@/lib/api/validation";
 
 export async function POST(request: Request) {
   try {
-    const { supabase, user } = await requireDriver();
+    const { supabase, user } = await requireDriver(request);
     let body: unknown;
     try {
       body = await request.json();
