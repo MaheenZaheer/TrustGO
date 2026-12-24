@@ -1,34 +1,51 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { ReactNode } from "react";
+import { requireAdmin } from "@/lib/api/auth";
+import { ApiError } from "@/lib/api/response";
 
-export default function AdminLayout({ children }: { children: ReactNode }) {
+export const instant = false;
+
+export default async function AdminLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  try {
+    await requireAdmin();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      redirect("/login?error=unauthorized");
+    }
+    if (error instanceof ApiError && error.status === 401) {
+      redirect("/login");
+    }
+    throw error;
+  }
+
   return (
-    <div className="flex h-screen bg-gray-50">
-      {/* Sidebar */}
-      <aside className="w-64 bg-white border-r border-gray-200 flex flex-col">
-        <div className="p-6 border-b border-gray-200">
+    <div className="flex min-h-screen bg-gray-50">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white">
+        <div className="border-b border-gray-200 p-6">
           <h2 className="text-2xl font-bold text-[#0D7A66]">TrustGO Admin</h2>
         </div>
-        <nav className="flex-1 p-4 space-y-2">
-          <Link href="/admin" className="block px-4 py-2 bg-[#0D7A66]/10 text-[#0D7A66] rounded-lg font-medium">
+        <nav aria-label="Admin navigation" className="flex-1 space-y-2 p-4">
+          <Link href="/admin" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
             Dashboard
           </Link>
-          <Link href="/admin/users" className="block px-4 py-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900 rounded-lg transition-colors">
+          <Link href="/admin/users" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
             Manage Users
           </Link>
-          <Link href="/admin/drivers" className="block px-4 py-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900 rounded-lg transition-colors">
-            Verified Drivers
+          <Link href="/admin/drivers" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
+            Driver Review
           </Link>
-          <Link href="/admin/rides" className="block px-4 py-2 text-gray-600 hover:bg-gray-100 hover:text-gray-900 rounded-lg transition-colors">
+          <Link href="/admin/rides" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
             Ride Records
           </Link>
         </nav>
       </aside>
 
-      {/* Main Content Area */}
-      <main className="flex-1 overflow-y-auto p-8">
-        {children}
-      </main>
+      <main className="min-w-0 flex-1 overflow-x-auto p-5 sm:p-8">{children}</main>
     </div>
   );
 }

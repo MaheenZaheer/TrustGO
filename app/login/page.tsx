@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { getRoleDestination } from "@/lib/auth/role";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -19,17 +20,46 @@ export default function LoginPage() {
 
     try {
       const supabase = createClient();
-      const { error: loginError } = await supabase.auth.signInWithPassword({
-        email: email.trim(),
-        password,
-      });
+      const { data: loginData, error: loginError } =
+        await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
 
       if (loginError) {
         setError(loginError.message);
         return;
       }
 
-      router.replace("/");
+      if (!loginData.user) {
+        setError("Your account could not be loaded. Please try signing in again.");
+        return;
+      }
+
+      const { data: userRow, error: profileError } = await supabase
+        .from("users")
+        .select("role")
+        .eq("id", loginData.user.id)
+        .maybeSingle();
+
+      if (profileError) {
+        console.error("Login profile lookup failed:", profileError);
+        setError("We couldn't load your TrustGO profile. Please try again or contact support.");
+        return;
+      }
+
+      if (!userRow) {
+        setError("Your TrustGO user profile is missing and needs attention. Please contact support to restore access.");
+        return;
+      }
+
+      const destination = getRoleDestination(userRow.role);
+      if (!destination) {
+        setError("Your TrustGO profile has no supported account role. Please contact support.");
+        return;
+      }
+
+      router.replace(destination);
       router.refresh();
     } catch {
       setError("Something went wrong. Please try again.");

@@ -1,0 +1,368 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import {
+  DRIVER_DOCUMENT_LABELS,
+  REQUIRED_DRIVER_DOCUMENT_TYPES,
+  type DriverDocumentType,
+} from "@/lib/driver-verification";
+
+type Vehicle = {
+  id: string;
+  vehicle_type: string | null;
+  make: string | null;
+  model: string | null;
+  color: string | null;
+  is_verified: boolean;
+};
+
+type VerificationDocument = {
+  id: string;
+  document_type: DriverDocumentType;
+  content_type: string;
+  size_bytes: number;
+  created_at: string;
+};
+
+type Application = {
+  id: string;
+  vehicle_id: string;
+  status: "pending" | "approved" | "rejected";
+  submitted_at: string;
+  reviewed_at: string | null;
+  reviewed_by: string | null;
+  rejection_reason: string | null;
+  documents: VerificationDocument[];
+};
+
+type Driver = {
+  id: string;
+  full_name: string | null;
+  is_active: boolean;
+  vehicles: Vehicle[];
+  applications: Application[];
+};
+
+export default function AdminDriversPage() {
+  const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
+  const [busyApplicationId, setBusyApplicationId] = useState("");
+  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const fetchDrivers = useCallback(async (): Promise<Driver[]> => {
+    const response = await fetch("/api/admin/drivers", { cache: "no-store" });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.error?.message ?? "Driver records could not be loaded.");
+    }
+    return result.data.drivers as Driver[];
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchDrivers()
+      .then((loadedDrivers) => {
+        if (!cancelled) setDrivers(loadedDrivers);
+      })
+      .catch((loadError: unknown) => {
+        if (!cancelled) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Driver records could not be loaded."
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fetchDrivers, refreshKey]);
+
+  async function openDocument(documentId: string) {
+    setError("");
+    try {
+      const params = new URLSearchParams({ documentId });
+      const response = await fetch(`/api/admin/drivers/document-url?${params}`, {
+        cache: "no-store",
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error?.message ?? "Document access was denied.");
+      }
+      setSignedUrls((current) => ({
+        ...current,
+        [documentId]: result.data.signedUrl as string,
+      }));
+    } catch (openError) {
+      setError(
+        openError instanceof Error ? openError.message : "Document access was denied."
+      );
+    }
+  }
+
+  async function decide(application: Application, decision: "approved" | "rejected") {
+    const rejectionReason = rejectionReasons[application.id]?.trim() ?? "";
+    if (decision === "rejected" && !rejectionReason) {
+      setError("Enter a rejection reason before rejecting this application.");
+      return;
+    }
+
+    setBusyApplicationId(application.id);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/drivers/decision", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          applicationId: application.id,
+          decision,
+          rejectionReason,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.error?.message ?? "The verification decision could not be saved."
+        );
+      }
+      setMessage(`Application ${decision}.`);
+      setLoading(true);
+      setRefreshKey((key) => key + 1);
+    } catch (decisionError) {
+      setError(
+        decisionError instanceof Error
+          ? decisionError.message
+          : "The verification decision could not be saved."
+      );
+    } finally {
+      setBusyApplicationId("");
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl">
+      <header className="mb-6">
+        <h1 className="text-3xl font-bold text-gray-900">Driver verification</h1>
+        <p className="mt-1 text-gray-500">
+          Review private application documents and record a final decision.
+        </p>
+      </header>
+
+      <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
+        Documents are stored privately and opened through short-lived links. A live
+        selfie is not proof of liveness. Approving an application also verifies its
+        associated vehicle; all required document types are checked server-side.
+      </section>
+
+      {error && (
+        <p role="alert" className="mb-4 rounded-lg bg-red-50 p-4 text-sm text-red-700">
+          {error}
+        </p>
+      )}
+      {message && (
+        <p role="status" className="mb-4 rounded-lg bg-green-50 p-4 text-sm text-green-800">
+          {message}
+        </p>
+      )}
+
+      <section aria-label="Driver verification applications" className="space-y-5">
+        {loading ? (
+          <p className="rounded-xl border border-gray-100 bg-white p-6 text-gray-500">
+            Loading applications…
+          </p>
+        ) : drivers.length === 0 ? (
+          <p className="rounded-xl border border-gray-100 bg-white p-6 text-gray-500">
+            No driver accounts found.
+          </p>
+        ) : (
+          drivers.map((driver) => (
+            <article
+              key={driver.id}
+              className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-lg font-semibold text-gray-900">
+                  {driver.full_name || "Name unavailable"}
+                </h2>
+                <span className="text-sm text-gray-600">
+                  Account {driver.is_active ? "active" : "inactive"}
+                </span>
+              </div>
+              {driver.applications.length === 0 ? (
+                <p className="mt-3 text-sm text-gray-500">
+                  No verification application submitted.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-4">
+                  {driver.applications.map((application) => {
+                    const vehicle = driver.vehicles.find(
+                      (item) => item.id === application.vehicle_id
+                    );
+                    const documentTypes = new Set(
+                      application.documents.map((document) => document.document_type)
+                    );
+                    const missingDocuments = REQUIRED_DRIVER_DOCUMENT_TYPES.filter(
+                      (documentType) => !documentTypes.has(documentType)
+                    );
+
+                    return (
+                      <section
+                        key={application.id}
+                        className="rounded-xl border border-gray-200 bg-gray-50 p-4"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div>
+                            <h3 className="font-semibold capitalize text-gray-900">
+                              {application.status} application
+                            </h3>
+                            <p className="mt-1 text-xs text-gray-500">
+                              Submitted {new Date(application.submitted_at).toLocaleString()}
+                            </p>
+                            {vehicle && (
+                              <p className="mt-2 text-sm text-gray-700">
+                                {[vehicle.make, vehicle.model, vehicle.vehicle_type]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                                {vehicle.color ? ` · ${vehicle.color}` : ""}
+                              </p>
+                            )}
+                          </div>
+                          {application.status === "pending" && (
+                            <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-800">
+                              Pending review
+                            </span>
+                          )}
+                        </div>
+
+                        {application.documents.length === 0 ? (
+                          <p className="mt-4 text-sm text-gray-500">
+                            No documents uploaded.
+                          </p>
+                        ) : (
+                          <ul className="mt-4 space-y-2">
+                            {application.documents.map((document) => (
+                              <li
+                                key={document.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white p-3 text-sm"
+                              >
+                                <span className="font-medium text-gray-800">
+                                  {DRIVER_DOCUMENT_LABELS[document.document_type]}
+                                  <span className="ml-2 text-xs font-normal text-gray-500">
+                                    {document.content_type} ·{" "}
+                                    {Math.ceil(document.size_bytes / 1024)} KB
+                                  </span>
+                                </span>
+                                {signedUrls[document.id] ? (
+                                  <span className="flex gap-3">
+                                    <a
+                                      href={signedUrls[document.id]}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      referrerPolicy="no-referrer"
+                                      className="font-medium text-[#0D7A66] underline"
+                                    >
+                                      Open (expires in 60 sec)
+                                    </a>
+                                    <button
+                                      type="button"
+                                      onClick={() => void openDocument(document.id)}
+                                      className="font-medium text-gray-600 underline"
+                                    >
+                                      Refresh link
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => void openDocument(document.id)}
+                                    className="font-medium text-[#0D7A66] underline"
+                                  >
+                                    Review document
+                                  </button>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+
+                        {application.status === "pending" && (
+                          <div className="mt-4 border-t border-gray-200 pt-4">
+                            <p className="text-xs text-gray-600">
+                              {missingDocuments.length === 0
+                                ? "Required document types are present."
+                                : `Missing: ${missingDocuments
+                                    .map((type) => DRIVER_DOCUMENT_LABELS[type])
+                                    .join(", ")}`}
+                            </p>
+                            <label className="mt-3 block text-sm font-medium text-gray-700">
+                              Rejection reason (required to reject)
+                              <textarea
+                                value={rejectionReasons[application.id] ?? ""}
+                                onChange={(event) =>
+                                  setRejectionReasons((current) => ({
+                                    ...current,
+                                    [application.id]: event.target.value,
+                                  }))
+                                }
+                                maxLength={1000}
+                                rows={2}
+                                className="mt-1 block w-full rounded-lg border border-gray-300 p-2"
+                              />
+                            </label>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={
+                                  Boolean(busyApplicationId) ||
+                                  missingDocuments.length > 0
+                                }
+                                onClick={() => void decide(application, "approved")}
+                                className="rounded-lg bg-[#0D7A66] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                              >
+                                {busyApplicationId === application.id
+                                  ? "Saving…"
+                                  : "Approve"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={Boolean(busyApplicationId)}
+                                onClick={() => void decide(application, "rejected")}
+                                className="rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700 disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {application.status === "rejected" &&
+                          application.rejection_reason && (
+                            <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                              Rejection reason: {application.rejection_reason}
+                            </p>
+                          )}
+                        {application.status !== "pending" && application.reviewed_at && (
+                          <p className="mt-3 text-xs text-gray-500">
+                            Reviewed {new Date(application.reviewed_at).toLocaleString()}
+                          </p>
+                        )}
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+            </article>
+          ))
+        )}
+      </section>
+    </div>
+  );
+}

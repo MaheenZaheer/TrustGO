@@ -45,11 +45,13 @@ export default function SignupPage() {
       } else {
         setSuccess("Your account request was successful. Please check your email and confirm your email address before logging in.");
       }
-    } catch (err: any) { // Add 'err: any' here to capture the exception
-      console.error("Signup crash detail:", err); // Logs the real issue to your browser console
-      setError(err.message || "Something went wrong while creating your account. Please try again.");
-    //catch {
-      //setError("Something went wrong while creating your account. Please try again.");
+    } catch (err) {
+      console.error("Signup failed:", err);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while creating your account. Please try again."
+      );
     } finally {
       setLoading(false);
     }

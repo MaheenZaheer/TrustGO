@@ -1,0 +1,1 @@
+export { requirePassenger } from "./auth";

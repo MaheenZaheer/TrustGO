@@ -1,0 +1,1280 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { readApiResponse } from "@/lib/api/client";
+import { createClient } from "@/lib/supabase/client";
+import { formatRelativeTime } from "@/lib/geo";
+import {
+  formatCurrencyPkr,
+  getStatusBadgeClasses,
+  getStatusLabel,
+  type AssignedPassengerDetails,
+  type RideRecord,
+} from "@/lib/rides";
+
+type DriverProfile = {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  role: string;
+  gender: string | null;
+  gender_verified: boolean;
+  is_active: boolean;
+};
+
+type VehicleRecord = {
+  id: string;
+  driver_id: string;
+  vehicle_type: string;
+  make: string;
+  model: string;
+  color: string;
+  registration_number: string;
+  is_verified: boolean;
+};
+
+type DriverLocationRecord = {
+  driver_id: string;
+  latitude: number;
+  longitude: number;
+  is_online: boolean;
+  is_available: boolean;
+  updated_at: string;
+};
+
+type DriverVerificationApplication = {
+  id: string;
+  status: "pending" | "approved" | "rejected";
+  rejection_reason: string | null;
+};
+
+export default function DriverDashboardPage() {
+  const supabase = useMemo(() => createClient(), []);
+  const router = useRouter();
+
+  const [userId, setUserId] = useState("");
+  const [profile, setProfile] = useState<DriverProfile | null>(null);
+  const [vehicle, setVehicle] = useState<VehicleRecord | null>(null);
+  const [verificationApplication, setVerificationApplication] =
+    useState<DriverVerificationApplication | null>(null);
+  const [verificationLoaded, setVerificationLoaded] = useState(false);
+  const [locationRow, setLocationRow] = useState<DriverLocationRecord | null>(
+    null
+  );
+
+  const [isOnline, setIsOnline] = useState(false);
+  const [isAvailable, setIsAvailable] = useState(true);
+  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
+    null
+  );
+  const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const [gpsStatus, setGpsStatus] = useState("");
+  const watchIdRef = useRef<number | null>(null);
+
+  // Vehicle form fields
+  const [vehicleType, setVehicleType] = useState("Standard");
+  const [vehicleMake, setVehicleMake] = useState("");
+  const [vehicleModel, setVehicleModel] = useState("");
+  const [vehicleColor, setVehicleColor] = useState("");
+  const [vehiclePlate, setVehiclePlate] = useState("");
+  const [savingSetup, setSavingSetup] = useState(false);
+  const [genderInput, setGenderInput] = useState("");
+
+  // Rides state
+  const [pendingRides, setPendingRides] = useState<RideRecord[]>([]);
+  const [myRides, setMyRides] = useState<RideRecord[]>([]);
+  const [earnings, setEarnings] = useState<{
+    completed_rides: number;
+    paid_rides: number;
+    total_paid_fares: number | string;
+  } | null>(null);
+  const [passengerDetailsByRide, setPassengerDetailsByRide] = useState<
+    Record<string, AssignedPassengerDetails>
+  >({});
+
+  const [loading, setLoading] = useState(true);
+  const [busyRideId, setBusyRideId] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+
+  const activeAssignedRide = useMemo(
+    () =>
+      myRides.find(
+        (ride) => ride.status === "accepted" || ride.status === "ongoing"
+      ) ?? null,
+    [myRides]
+  );
+
+  const loadPassengerDetails = useCallback(
+    async (rideList: RideRecord[]) => {
+      const activeOrRecent = rideList.slice(0, 5);
+      if (activeOrRecent.length === 0) return;
+
+      const entries = await Promise.all(
+        activeOrRecent.map(async (ride) => {
+          try {
+            const params = new URLSearchParams({ rideId: ride.id });
+            const response = await fetch(
+              `/api/driver/rides/passenger?${params}`,
+              { cache: "no-store" }
+            );
+            const result = await readApiResponse<{
+              passenger: AssignedPassengerDetails | null;
+            }>(response);
+            return result.passenger
+              ? ([ride.id, result.passenger] as const)
+              : null;
+          } catch {
+            setError("Passenger details are temporarily unavailable.");
+            return null;
+          }
+        })
+      );
+
+      setPassengerDetailsByRide((prev) => {
+        const next = { ...prev };
+        for (const entry of entries) {
+          if (entry) next[entry[0]] = entry[1];
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const loadDriverRides = useCallback(
+    async () => {
+      try {
+        const response = await fetch("/api/driver/rides", {
+          cache: "no-store",
+        });
+        const result = await readApiResponse<{
+          pendingRides: RideRecord[];
+          myRides: RideRecord[];
+          earnings: {
+            completed_rides: number;
+            paid_rides: number;
+            total_paid_fares: number | string;
+          } | null;
+        }>(response);
+        setPendingRides(result.pendingRides);
+        const assignedList = result.myRides;
+        setMyRides(assignedList);
+        setEarnings(result.earnings);
+        void loadPassengerDetails(assignedList);
+      } catch (loadError) {
+        setError(
+          loadError instanceof Error
+            ? loadError.message
+            : "Driver bookings could not be loaded. Please try again."
+        );
+      }
+    },
+    [loadPassengerDetails]
+  );
+
+  // Upsert driver GPS location to Supabase
+  const publishLocation = useCallback(
+    async (
+      lat: number | null,
+      lng: number | null,
+      online: boolean,
+      available: boolean
+    ) => {
+      try {
+        const response = await fetch("/api/driver/location", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(lat !== null && lng !== null ? { lat, lng } : {}),
+            online,
+            available,
+          }),
+        });
+        const result = await readApiResponse<{
+          location: DriverLocationRecord | null;
+        }>(response);
+
+        if (result.location) {
+          setLocationRow(result.location);
+        }
+        if (lat !== null && lng !== null) {
+          setGpsStatus(`GPS synced (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+        }
+        return true;
+      } catch (locationError) {
+        setError(
+          locationError instanceof Error
+            ? locationError.message
+            : "Your driver location could not be updated."
+        );
+        return false;
+      }
+    },
+    []
+  );
+
+  // Initialize authenticated driver profile, vehicle, and location
+  useEffect(() => {
+    let active = true;
+
+    async function init() {
+      try {
+        if (process.env.NODE_ENV === "development") {
+          const {
+            data: { session },
+            error: sessionError,
+          } = await supabase.auth.getSession();
+          console.info("[driver-auth] browser session", {
+            sessionExists: Boolean(session),
+            authenticatedUserId: session?.user.id ?? null,
+            errorCode: sessionError?.code ?? null,
+            errorMessage: sessionError?.message ?? null,
+          });
+        }
+
+        const { data: authData, error: authError } =
+          await supabase.auth.getUser();
+        if (!active) return;
+
+        if (process.env.NODE_ENV === "development") {
+          console.info("[driver-auth] browser authenticated user", {
+            authenticated: Boolean(authData.user),
+            authenticatedUserId: authData.user?.id ?? null,
+            errorCode: authError?.code ?? null,
+            errorMessage: authError?.message ?? null,
+          });
+        }
+
+        if (authError || !authData.user) {
+          router.replace("/login");
+          return;
+        }
+
+        const uid = authData.user.id;
+        setUserId(uid);
+
+        const response = await fetch("/api/driver/profile", {
+          cache: "no-store",
+        });
+        if (process.env.NODE_ENV === "development") {
+          console.info("[driver-auth] profile API response", {
+            status: response.status,
+            ok: response.ok,
+          });
+        }
+        const dashboard = await readApiResponse<{
+          profile: DriverProfile;
+          vehicle: VehicleRecord | null;
+          location: DriverLocationRecord | null;
+          issues?: string[];
+        }>(response);
+        if (!active) return;
+
+        const typedProfile = dashboard.profile;
+        if (process.env.NODE_ENV === "development") {
+          console.info("[driver-auth] profile received by dashboard", {
+            authenticatedUserId: uid,
+            profileId: typedProfile.id,
+            role: typedProfile.role,
+            isActive: typedProfile.is_active,
+          });
+        }
+        setProfile(typedProfile);
+        setGenderInput(typedProfile.gender?.toLowerCase() || "");
+        if (dashboard.issues?.length) {
+          setError(dashboard.issues.join(" "));
+        }
+
+        try {
+          const verificationResponse = await fetch("/api/driver/verification", {
+            cache: "no-store",
+          });
+          const verification = await readApiResponse<{
+            application: DriverVerificationApplication | null;
+          }>(verificationResponse);
+          if (active) {
+            setVerificationApplication(verification.application);
+            setVerificationLoaded(true);
+          }
+        } catch {
+          if (active) {
+            setVerificationApplication(null);
+            setVerificationLoaded(true);
+            setError(
+              "Your verification status could not be checked. You cannot go online until it is available."
+            );
+          }
+        }
+        if (!active) return;
+
+        if (dashboard.vehicle) {
+          const v = dashboard.vehicle;
+          setVehicle(v);
+          setVehicleType(v.vehicle_type || "Standard");
+          setVehicleMake(v.make || "");
+          setVehicleModel(v.model || "");
+          setVehicleColor(v.color || "");
+          setVehiclePlate(v.registration_number || "");
+        }
+
+        const l = dashboard.location;
+        if (l) {
+          setLocationRow(l);
+          const isLocationFresh =
+            Number.isFinite(new Date(l.updated_at).getTime()) &&
+            Date.now() - new Date(l.updated_at).getTime() <= 15 * 60 * 1000;
+          setIsOnline(l.is_online && isLocationFresh);
+          setIsAvailable(l.is_online && l.is_available && isLocationFresh);
+          const currentCoords = { lat: l.latitude, lng: l.longitude };
+          coordsRef.current = currentCoords;
+          setCoords(currentCoords);
+          if (l.is_online && !isLocationFresh) {
+            void publishLocation(null, null, false, false);
+          }
+        }
+
+        if (typedProfile.role === "driver") {
+          await loadDriverRides();
+        }
+      } catch (loadError) {
+        if (active) {
+          if (process.env.NODE_ENV === "development") {
+            console.error("[driver-auth] dashboard initialization failed", {
+              message:
+                loadError instanceof Error
+                  ? loadError.message
+                  : "Unknown dashboard initialization error",
+            });
+          }
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Could not load your driver dashboard."
+          );
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    void init();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!session?.user) {
+        router.replace("/login");
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, [supabase, router, loadDriverRides, publishLocation]);
+
+  // Realtime subscription on rides for pending requests and assigned updates
+  useEffect(() => {
+    if (!userId || profile?.role !== "driver") return;
+
+    const channel = supabase
+      .channel(`driver-rides-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "rides",
+        },
+        () => {
+          void loadDriverRides();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [supabase, userId, profile?.role, loadDriverRides]);
+
+  // Continuous GPS watch while driver is online
+  useEffect(() => {
+    if (!userId || profile?.role !== "driver" || !isOnline) {
+      if (watchIdRef.current !== null && typeof window !== "undefined" && "geolocation" in navigator) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      return;
+    }
+
+    if (typeof window === "undefined" || !("geolocation" in navigator)) {
+      return;
+    }
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const lat = Number(position.coords.latitude.toFixed(6));
+        const lng = Number(position.coords.longitude.toFixed(6));
+        const currentCoords = { lat, lng };
+        coordsRef.current = currentCoords;
+        setCoords(currentCoords);
+        void publishLocation(lat, lng, true, isAvailable);
+      },
+      (geoErr) => {
+        const message =
+          geoErr.code === geoErr.PERMISSION_DENIED
+            ? "Location permission was denied. GPS updates have stopped."
+            : geoErr.code === geoErr.POSITION_UNAVAILABLE
+            ? "Your current location is unavailable."
+            : "GPS timed out. Waiting for a location update.";
+        setGpsStatus(message);
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+            void publishLocation(null, null, false, false).then((updated) => {
+              if (updated) {
+                setIsOnline(false);
+                setIsAvailable(false);
+              }
+            });
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 10000,
+        timeout: 15000,
+      }
+    );
+
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+    };
+  }, [userId, profile?.role, isOnline, isAvailable, publishLocation]);
+
+  useEffect(() => {
+    if (!isOnline || !coordsRef.current) return;
+
+    const heartbeatId = window.setInterval(() => {
+      const currentCoords = coordsRef.current;
+      if (currentCoords) {
+        void publishLocation(
+          currentCoords.lat,
+          currentCoords.lng,
+          true,
+          isAvailable
+        );
+      }
+    }, 60_000);
+
+    return () => window.clearInterval(heartbeatId);
+  }, [isOnline, isAvailable, publishLocation]);
+
+  async function handleToggleOnline() {
+    if (!userId) return;
+    setError("");
+    setMessage("");
+
+    if (!isOnline) {
+      if (typeof window === "undefined" || !("geolocation" in navigator)) {
+        setError("Your browser does not support GPS geolocation.");
+        return;
+      }
+
+      setGpsStatus("Requesting browser GPS location...");
+      navigator.geolocation.getCurrentPosition(
+        async (position) => {
+          const lat = Number(position.coords.latitude.toFixed(6));
+          const lng = Number(position.coords.longitude.toFixed(6));
+          const currentCoords = { lat, lng };
+          coordsRef.current = currentCoords;
+          setCoords(currentCoords);
+          const nextAvailable = activeAssignedRide ? false : true;
+          const ok = await publishLocation(
+            lat,
+            lng,
+            true,
+            nextAvailable
+          );
+          if (ok) {
+            setIsOnline(true);
+            setIsAvailable(nextAvailable);
+            setMessage(
+              "You are now online and visible to nearby TrustGO passengers."
+            );
+          }
+        },
+        (geoErr) => {
+          setGpsStatus("");
+          setError(
+            geoErr.code === geoErr.PERMISSION_DENIED
+              ? "Location permission is required to go online."
+              : geoErr.code === geoErr.POSITION_UNAVAILABLE
+              ? "Your current location is unavailable. Try again when GPS is available."
+              : "GPS timed out. Please try going online again."
+          );
+        },
+        { enableHighAccuracy: true, timeout: 10000 }
+      );
+    } else {
+      const updated = await publishLocation(null, null, false, false);
+      if (!updated) {
+        return;
+      }
+      setIsOnline(false);
+      setIsAvailable(false);
+      setMessage("You are now offline.");
+    }
+  }
+
+  async function handleToggleAvailability() {
+    if (!userId || !isOnline || !coords) return;
+    setError("");
+    const nextAvailable = !isAvailable;
+    const ok = await publishLocation(coords.lat, coords.lng, true, nextAvailable);
+    if (ok) {
+      setIsAvailable(nextAvailable);
+    }
+  }
+
+  async function handleSaveDriverSetup(event: React.FormEvent) {
+    event.preventDefault();
+    if (!userId) return;
+    setError("");
+    setMessage("");
+    setSavingSetup(true);
+
+    try {
+      const profileResponse = await fetch("/api/driver/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gender: genderInput }),
+      });
+      const profileResult = await readApiResponse<{
+        profile: Pick<DriverProfile, "id" | "gender" | "gender_verified">;
+      }>(profileResponse);
+      setProfile((current) =>
+        current
+          ? {
+              ...current,
+              gender: profileResult.profile.gender,
+              gender_verified: profileResult.profile.gender_verified,
+            }
+          : current
+      );
+
+      const response = await fetch("/api/driver/vehicle", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(vehicle ? { vehicleId: vehicle.id } : {}),
+          vehicleType,
+          make: vehicleMake,
+          model: vehicleModel,
+          color: vehicleColor,
+          registrationNumber: vehiclePlate,
+        }),
+      });
+      const result = await readApiResponse<{ vehicle: VehicleRecord }>(response);
+      setVehicle(result.vehicle);
+      setMessage(
+        result.vehicle.is_verified
+          ? "Vehicle details saved."
+          : "Vehicle details saved. An administrator must verify the vehicle before you can go online."
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not save driver setup."
+      );
+    } finally {
+      setSavingSetup(false);
+    }
+  }
+
+  async function handleAcceptRide(ride: RideRecord) {
+    if (!userId || !vehicle?.id) {
+      setError("Complete your driver and vehicle setup before accepting rides.");
+      return;
+    }
+    setError("");
+    setMessage("");
+    setBusyRideId(ride.id);
+
+    try {
+      const response = await fetch("/api/driver/rides/accept", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: ride.id, vehicleId: vehicle.id }),
+      });
+      await readApiResponse<{ booking: RideRecord }>(response);
+      setIsAvailable(false);
+
+      setMessage(
+        `Ride accepted! Booking ${ride.id} is now assigned to you.`
+      );
+      await loadDriverRides();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not accept ride.");
+    } finally {
+      setBusyRideId(null);
+    }
+  }
+
+  async function handleRejectRide(ride: RideRecord) {
+    setError("");
+    setMessage("");
+    setBusyRideId(ride.id);
+
+    try {
+      const response = await fetch("/api/driver/rides/reject", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: ride.id }),
+      });
+      await readApiResponse<{ rejected: boolean }>(response);
+      setMessage("This request has been dismissed from your list.");
+      await loadDriverRides();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "This booking could not be dismissed."
+      );
+    } finally {
+      setBusyRideId(null);
+    }
+  }
+
+  async function handleUpdateRideStatus(
+    rideId: string,
+    nextStatus: "ongoing" | "completed" | "cancelled"
+  ) {
+    if (!userId) return;
+    setError("");
+    setMessage("");
+    setBusyRideId(rideId);
+
+    try {
+      const response = await fetch("/api/driver/rides/status", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId, status: nextStatus }),
+      });
+      await readApiResponse<{ booking: RideRecord }>(response);
+
+      if (
+        (nextStatus === "completed" || nextStatus === "cancelled") &&
+        isOnline &&
+        coords
+      ) {
+        setIsAvailable(true);
+      }
+
+      setMessage(`Booking status updated to "${nextStatus}".`);
+      await loadDriverRides();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update ride status."
+      );
+    } finally {
+      setBusyRideId(null);
+    }
+  }
+
+  async function handleLogout() {
+    if (userId && isOnline && coords) {
+      await publishLocation(coords.lat, coords.lng, false, false);
+    }
+    await supabase.auth.signOut();
+    router.replace("/login");
+  }
+
+  if (loading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] text-[#183b38]">
+        <p className="text-sm font-medium text-[#607a75]">
+          Loading Driver Portal...
+        </p>
+      </main>
+    );
+  }
+
+  if (!profile || profile.role !== "driver") {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] px-4 text-[#183b38]">
+        <div className="max-w-md rounded-2xl border border-[#dcece5] bg-white p-6 text-center shadow-sm">
+          <h1 className="text-xl font-extrabold">Driver Portal Access</h1>
+          {error ? (
+            <p role="alert" className="mt-2 text-sm text-[#607a75]">
+              {error}
+            </p>
+          ) : (
+            <p className="mt-2 text-sm text-[#607a75]">
+              This dashboard is restricted to accounts registered with the{" "}
+              <span className="font-semibold">driver</span> role.
+            </p>
+          )}
+          <div className="mt-5 flex justify-center gap-3">
+            <Link
+              href="/passenger"
+              className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white"
+            >
+              Go to Passenger Dashboard
+            </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55]"
+            >
+              Log out
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#f7fbf9] text-[#183b38]">
+      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+          <div>
+            <div className="flex items-center gap-2">
+              <Link href="/" className="text-xl font-extrabold">
+                Trust<span className="text-[#078879]">GO</span>
+              </Link>
+              <span className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-xs font-bold text-[#078879]">
+                DRIVER PORTAL
+              </span>
+            </div>
+            <h1 className="mt-1 text-2xl font-extrabold">
+              Welcome, {profile.full_name}
+            </h1>
+            <p className="text-xs text-[#607a75]">
+              {gpsStatus ||
+                (coords
+                  ? `GPS: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${
+                      locationRow
+                        ? ` • Updated ${formatRelativeTime(locationRow.updated_at)}`
+                        : ""
+                    }`
+                  : "Go online to broadcast your GPS location to nearby passengers.")}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleToggleOnline}
+              disabled={
+                !isOnline &&
+                (!vehicle?.is_verified ||
+                  !profile.is_active ||
+                  verificationApplication?.status !== "approved")
+              }
+              title={
+                isOnline
+                  ? undefined
+                  : !profile.is_active
+                  ? "Your driver account is inactive."
+                  : !vehicle?.is_verified
+                  ? "A verified vehicle is required to go online."
+                  : !verificationLoaded
+                    ? "Driver verification status is being checked."
+                    : verificationApplication?.status !== "approved"
+                      ? "An approved driver verification application is required to go online."
+                      : undefined
+              }
+              className={`rounded-xl px-4 py-2.5 text-sm font-bold text-white transition ${
+                isOnline
+                  ? "bg-emerald-700 hover:bg-emerald-800"
+                  : "bg-gray-600 hover:bg-gray-700"
+              } disabled:cursor-not-allowed disabled:opacity-50`}
+            >
+              {isOnline ? "● Online (Click to Go Offline)" : "○ Go Online"}
+            </button>
+
+            {isOnline && (
+              <button
+                type="button"
+                onClick={handleToggleAvailability}
+                disabled={Boolean(activeAssignedRide)}
+                className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
+                  isAvailable
+                    ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
+                    : "border-amber-300 bg-amber-50 text-amber-800"
+                } disabled:cursor-not-allowed disabled:opacity-50`}
+              >
+                {isAvailable ? "Available for Rides" : "Busy / Unavailable"}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55] hover:bg-[#f2f9f6]"
+            >
+              Log out
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+          >
+            {error}
+          </div>
+        )}
+
+        {message && (
+          <div
+            role="status"
+            className="mb-4 rounded-xl border border-[#b8ddd0] bg-[#e0f2eb] p-4 text-sm font-medium text-[#066e62]"
+          >
+            {message}
+          </div>
+        )}
+
+        <section className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Vehicle verification
+            </p>
+            <p className="mt-1 font-bold">
+              {vehicle?.is_verified ? "Verified" : "Pending verification"}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Driver application
+            </p>
+            <p className="mt-1 font-bold capitalize">
+              {verificationApplication?.status ?? "Not submitted"}
+            </p>
+            <Link
+              href="/driver/verification"
+              className="mt-2 inline-block text-xs font-semibold text-[#078879] underline"
+            >
+              View or submit documents
+            </Link>
+          </div>
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Women Driver eligibility
+            </p>
+            <p className="mt-1 font-bold">
+              {profile.gender_verified
+                ? "Gender verified"
+                : "Not verified"}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+              Paid completed fares
+            </p>
+            <p className="mt-1 font-bold text-[#078879]">
+              {formatCurrencyPkr(earnings?.total_paid_fares)}
+            </p>
+            <p className="text-xs text-[#607a75]">
+              {earnings
+                ? `${earnings.paid_rides} paid of ${earnings.completed_rides} completed rides`
+                : "Earnings unavailable"}
+            </p>
+          </div>
+        </section>
+
+        {/* Active Assigned Ride */}
+        {activeAssignedRide && (
+          <section className="mb-6 rounded-2xl border border-[#078879] bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                  Your Active Ride
+                </p>
+                <h2 className="mt-0.5 text-xl font-extrabold">
+                  {activeAssignedRide.ride_category ||
+                    activeAssignedRide.ride_type}{" "}
+                  •{" "}
+                  {formatCurrencyPkr(
+                    activeAssignedRide.final_fare ??
+                      activeAssignedRide.estimated_fare
+                  )}
+                </h2>
+              </div>
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-semibold ${getStatusBadgeClasses(
+                  activeAssignedRide.status
+                )}`}
+              >
+                {getStatusLabel(activeAssignedRide.status)}
+              </span>
+            </div>
+
+            <div className="mt-4 grid gap-4 md:grid-cols-2">
+              <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-4 text-sm">
+                <p>
+                  <span className="font-semibold text-[#078879]">Pickup:</span>{" "}
+                  {activeAssignedRide.pickup_address}
+                </p>
+                <p>
+                  <span className="font-semibold text-rose-600">
+                    Destination:
+                  </span>{" "}
+                  {activeAssignedRide.destination_address}
+                </p>
+                <p className="text-xs text-[#607a75]">
+                  {activeAssignedRide.distance_km} km •{" "}
+                  {activeAssignedRide.estimated_duration_minutes ?? "—"} min •{" "}
+                  Payment:{" "}
+                  {(activeAssignedRide.payment_method || "cash").toUpperCase()}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#f7fbf9] p-4 text-sm">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                  Passenger
+                </p>
+                {passengerDetailsByRide[activeAssignedRide.id] ? (
+                  <div className="mt-1 space-y-1">
+                    <p className="font-bold">
+                      {passengerDetailsByRide[activeAssignedRide.id].full_name}
+                    </p>
+                    {passengerDetailsByRide[activeAssignedRide.id].phone && (
+                      <p className="text-xs text-[#52716c]">
+                        Phone:{" "}
+                        {passengerDetailsByRide[activeAssignedRide.id].phone}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-[#607a75]">
+                    Loading passenger contact...
+                  </p>
+                )}
+
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {activeAssignedRide.status === "accepted" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateRideStatus(activeAssignedRide.id, "ongoing")
+                      }
+                      disabled={busyRideId === activeAssignedRide.id}
+                      className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62] disabled:opacity-50"
+                    >
+                      Start Ride
+                    </button>
+                  )}
+
+                  {activeAssignedRide.status === "ongoing" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdateRideStatus(
+                          activeAssignedRide.id,
+                          "completed"
+                        )
+                      }
+                      disabled={busyRideId === activeAssignedRide.id}
+                      className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      Complete Ride
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdateRideStatus(activeAssignedRide.id, "cancelled")
+                    }
+                    disabled={busyRideId === activeAssignedRide.id}
+                    className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                  >
+                    Cancel Ride
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+          {/* Incoming Pending Requests */}
+          <section className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold">
+                  Pending Ride Requests ({pendingRides.length})
+                </h2>
+                <p className="text-xs text-[#607a75]">
+                  New passenger requests appear automatically via Supabase Realtime.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadDriverRides()}
+                className="text-xs font-semibold text-[#078879] hover:underline"
+              >
+                Refresh
+              </button>
+            </div>
+
+            {pendingRides.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-[#cce8df] bg-[#f7fbf9] p-6 text-center text-sm text-[#607a75]">
+                No pending ride requests right now.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pendingRides.map((ride) => (
+                  <article
+                    key={ride.id}
+                    className="rounded-xl border border-[#e3eee9] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-xs font-bold text-[#078879]">
+                          {ride.ride_category || ride.ride_type}
+                        </span>
+                        <span className="ml-2 font-mono text-[11px] text-[#829892]">
+                          {ride.id}
+                        </span>
+                      </div>
+                      <span className="text-lg font-extrabold text-[#078879]">
+                        {formatCurrencyPkr(
+                          ride.final_fare ?? ride.estimated_fare
+                        )}
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 space-y-1 text-xs text-[#52716c]">
+                      <p className="break-words">
+                        <span className="font-semibold text-[#183b38]">
+                          Pickup:
+                        </span>{" "}
+                        {ride.pickup_address}
+                      </p>
+                      <p className="break-words">
+                        <span className="font-semibold text-[#183b38]">
+                          Destination:
+                        </span>{" "}
+                        {ride.destination_address}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#eef5f2] pt-3">
+                      <span className="text-xs text-[#718c85]">
+                        {ride.distance_km ?? "—"} km •{" "}
+                        {ride.estimated_duration_minutes ?? "—"} min •{" "}
+                        {(ride.payment_method || "cash").toUpperCase()}
+                        <br />
+                        Requested{" "}
+                        {formatRelativeTime(ride.requested_at ?? ride.created_at)}
+                      </span>
+
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleRejectRide(ride)}
+                          disabled={busyRideId === ride.id}
+                          className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs font-semibold text-[#52716c] transition hover:bg-[#f2f9f6] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Dismiss
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAcceptRide(ride)}
+                          disabled={
+                            busyRideId === ride.id ||
+                            Boolean(activeAssignedRide) ||
+                            !isOnline ||
+                            !isAvailable
+                          }
+                          className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {busyRideId === ride.id
+                            ? "Working..."
+                            : activeAssignedRide
+                            ? "Finish current ride first"
+                            : !isOnline || !isAvailable
+                            ? "Go online first"
+                            : "Accept Ride →"}
+                        </button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* Driver Vehicle & Gender Setup + Recent Assigned Rides */}
+          <section className="space-y-6">
+            <form
+              onSubmit={handleSaveDriverSetup}
+              className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm"
+            >
+              <h2 className="text-lg font-bold">Driver & Vehicle Profile</h2>
+              <p className="mt-1 text-xs text-[#607a75]">
+                Vehicle details are reviewed before your account can receive rides.
+              </p>
+
+              <div className="mt-4 space-y-3 text-sm">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                    Self-reported gender
+                  </label>
+                  <select
+                    value={genderInput}
+                    onChange={(event) => setGenderInput(event.target.value)}
+                    required
+                    className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                  >
+                    <option value="" disabled>
+                      Select gender
+                    </option>
+                    <option value="female">Female</option>
+                    <option value="male">Male</option>
+                  </select>
+                  <p className="mt-1 text-[11px] text-[#607a75]">
+                    Women Driver eligibility stays disabled until an administrator verifies this information.
+                  </p>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                    Vehicle category
+                  </label>
+                  <select
+                    value={vehicleType}
+                    onChange={(e) => setVehicleType(e.target.value)}
+                    className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                  >
+                    {vehicleType &&
+                      !["Standard", "Premium", "SUV"].includes(vehicleType) && (
+                        <option value={vehicleType}>
+                          {vehicleType} (unsupported category)
+                        </option>
+                      )}
+                    <option value="Standard">Standard</option>
+                    <option value="Premium">Premium</option>
+                    <option value="SUV">SUV</option>
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                      Make
+                    </label>
+                    <input
+                      value={vehicleMake}
+                      onChange={(e) => setVehicleMake(e.target.value)}
+                      required
+                      maxLength={80}
+                      placeholder="e.g. Suzuki"
+                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                      Model
+                    </label>
+                    <input
+                      value={vehicleModel}
+                      onChange={(e) => setVehicleModel(e.target.value)}
+                      required
+                      maxLength={80}
+                      placeholder="e.g. Alto"
+                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                      Color
+                    </label>
+                    <input
+                      value={vehicleColor}
+                      onChange={(e) => setVehicleColor(e.target.value)}
+                      required
+                      maxLength={40}
+                      placeholder="e.g. White"
+                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                      Plate Number
+                    </label>
+                    <input
+                      value={vehiclePlate}
+                      onChange={(e) => setVehiclePlate(e.target.value)}
+                      required
+                      maxLength={24}
+                      placeholder="e.g. LEA-1234"
+                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingSetup}
+                  className="w-full rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#066e62] disabled:opacity-50"
+                >
+                  {savingSetup ? "Saving..." : "Save Vehicle Info"}
+                </button>
+              </div>
+            </form>
+
+            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <h2 className="mb-3 text-lg font-bold">
+                Ride History (latest {myRides.length})
+              </h2>
+              {myRides.length === 0 ? (
+                <p className="text-xs text-[#607a75]">
+                  Accepted and completed rides will appear here.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {myRides.map((ride) => (
+                    <div
+                      key={ride.id}
+                      className="rounded-xl border border-[#e3eee9] p-3 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold">
+                          {ride.ride_category || ride.ride_type}
+                        </span>
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${getStatusBadgeClasses(
+                            ride.status
+                          )}`}
+                        >
+                          {getStatusLabel(ride.status)}
+                        </span>
+                      </div>
+                      <p className="mt-1 truncate text-[#52716c]">
+                        To: {ride.destination_address}
+                      </p>
+                      <p className="mt-1 font-bold text-[#078879]">
+                        {formatCurrencyPkr(
+                          ride.final_fare ?? ride.estimated_fare
+                        )}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+}
