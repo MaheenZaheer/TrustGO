@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/clients"; // Adjust to client.ts if needed
+import { createClient } from "@/lib/supabase/client"; // Adjust to client.ts if needed
 
 // Defining the shape of our user data
 type UserProfile = {
