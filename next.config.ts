@@ -1,12 +1,12 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
-  allowedDevOrigins: ["127.0.0.1"],
+  cacheComponents: true,
   experimental: {
+    hideLogsAfterAbort: true,
     agentFeedback: true,
   },
-  cacheComponents: true,
+  allowedDevOrigins: ["127.0.0.1"],
   partialPrefetching: true,
   turbopack: {
     rules: {
@@ -19,3 +19,25 @@ const nextConfig: NextConfig = {
 };
 
 export default nextConfig;
+// import type { NextConfig } from "next";
+
+// const nextConfig: NextConfig = {
+//   /* config options here */
+  
+//   allowedDevOrigins: ["127.0.0.1"],
+//   experimental: {
+//     agentFeedback: true,
+//   },
+//   cacheComponents: true,
+//   partialPrefetching: true,
+//   turbopack: {
+//     rules: {
+//       "*.css": {
+//         loaders: ["@tailwindcss/turbopack"],
+//         as: "*.css",
+//       },
+//     },
+//   },
+// };
+
+// export default nextConfig;

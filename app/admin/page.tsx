@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { unstable_rethrow } from "next/navigation";
 
 type Overview = {
   passengers: number;
@@ -35,6 +36,7 @@ export default function AdminDashboard() {
         }
         if (!cancelled) setOverview(result.data as Overview);
       } catch (loadError) {
+        
         if (!cancelled) {
           setError(
             loadError instanceof Error

@@ -1,6 +1,7 @@
 import type { User } from "@supabase/supabase-js";
 import { createBearerClient, createClient } from "@/lib/supabase/server";
 import { ApiError } from "./response";
+import { connection } from "next/server";
 
 type AuthSupabaseClient =
   | Awaited<ReturnType<typeof createClient>>
@@ -24,6 +25,7 @@ export type AuthorizedUser = AuthenticatedUser & {
 export async function getAuthenticatedUser(
   request?: Request
 ): Promise<AuthenticatedUser | null> {
+  await connection();
   const authorization = request?.headers.get("authorization");
   let supabase: AuthSupabaseClient;
   let user: User | null;

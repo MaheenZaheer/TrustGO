@@ -1,19 +1,23 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ReactNode } from "react";
+import { connection } from "next/server";
 import { requireAdmin } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api/response";
-
 export const instant = false;
+import { unstable_rethrow } from "next/navigation";
+
 
 export default async function AdminLayout({
   children,
 }: {
   children: ReactNode;
 }) {
+  await connection();
   try {
     await requireAdmin();
   } catch (error) {
+    unstable_rethrow(error); // add this line first
     if (error instanceof ApiError && error.status === 403) {
       redirect("/login?error=unauthorized");
     }
