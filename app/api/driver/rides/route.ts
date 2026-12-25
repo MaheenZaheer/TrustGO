@@ -1,16 +1,33 @@
 import { requireDriver } from "@/lib/api/driver";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
+import { isDriverGenderMatchForRide } from "@/lib/driver-eligibility";
 import type { RideRecord } from "@/lib/rides";
 
 export async function GET(request: Request) {
   try {
     const { supabase, user } = await requireDriver(request);
     const [
+      driverProfileResult,
+      approvedApplicationResult,
       pendingResult,
       assignedResult,
       earningsResult,
       rejectionsResult,
     ] = await Promise.all([
+      supabase
+        .schema("public")
+        .from("users")
+        .select("gender, gender_verified, accept_male_passengers")
+        .eq("id", user.id)
+        .maybeSingle(),
+      supabase
+        .schema("public")
+        .from("driver_verification_applications")
+        .select("vehicle_id")
+        .eq("driver_id", user.id)
+        .eq("status", "approved")
+        .limit(1)
+        .maybeSingle(),
       supabase
         .from("rides")
         .select("*")
@@ -32,6 +49,8 @@ export async function GET(request: Request) {
     ]);
 
     if (
+      driverProfileResult.error ||
+      approvedApplicationResult.error ||
       pendingResult.error ||
       assignedResult.error ||
       earningsResult.error ||
@@ -42,12 +61,37 @@ export async function GET(request: Request) {
         "Driver bookings could not be loaded. Please try again.",
         500,
         {
+          driverProfile: driverProfileResult.error,
+          approvedApplication: approvedApplicationResult.error,
           pending: pendingResult.error,
           assigned: assignedResult.error,
           earnings: earningsResult.error,
           rejections: rejectionsResult.error,
         }
       );
+    }
+
+    let isApprovedDriver = false;
+    if (approvedApplicationResult.data?.vehicle_id) {
+      const { data: verifiedVehicle, error: vehicleError } = await supabase
+        .schema("public")
+        .from("vehicles")
+        .select("id")
+        .eq("id", approvedApplicationResult.data.vehicle_id)
+        .eq("driver_id", user.id)
+        .eq("is_verified", true)
+        .limit(1)
+        .maybeSingle();
+
+      if (vehicleError) {
+        throw new ApiError(
+          "INTERNAL_ERROR",
+          "Driver bookings could not be loaded. Please try again.",
+          500,
+          vehicleError
+        );
+      }
+      isApprovedDriver = Boolean(verifiedVehicle);
     }
 
     const earnings = Array.isArray(earningsResult.data)
@@ -57,10 +101,26 @@ export async function GET(request: Request) {
       (rejectionsResult.data ?? []).map(({ ride_id }) => ride_id)
     );
 
+    const driverGender = driverProfileResult.data?.gender ?? null;
+    const driverGenderVerified =
+      driverProfileResult.data?.gender_verified === true;
+    const driverAcceptMalePassengers =
+      driverProfileResult.data?.accept_male_passengers === true;
+
     return apiSuccess({
-      pendingRides: (pendingResult.data ?? []).filter(
-        ({ id }) => !rejectedRideIds.has(id)
-      ) as RideRecord[],
+      pendingRides: isApprovedDriver
+        ? ((pendingResult.data ?? []).filter(
+            (ride) =>
+              !rejectedRideIds.has(ride.id) &&
+              isDriverGenderMatchForRide({
+                driverGenderPreference: ride.driver_gender_preference ?? "either",
+                rideCategory: ride.ride_category ?? ride.ride_type,
+                driverGender,
+                driverGenderVerified,
+                driverAcceptMalePassengers,
+              })
+          ) as RideRecord[])
+        : [],
       myRides: (assignedResult.data ?? []) as RideRecord[],
       earnings,
     });

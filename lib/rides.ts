@@ -51,6 +51,7 @@ export type RideRecord = {
   destination_longitude: number;
   ride_category: string | null;
   ride_type: string;
+  driver_gender_preference?: string | null;
   distance_km: number | null;
   rate_per_km: number;
   estimated_duration_minutes: number | null;

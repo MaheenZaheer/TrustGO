@@ -734,6 +734,7 @@ test("every admin API requires the persisted admin authorization helper", async 
     ["app/api/admin/drivers/route.ts", "GET"],
     ["app/api/admin/drivers/decision/route.ts", "PATCH"],
     ["app/api/admin/drivers/document-url/route.ts", "GET"],
+    ["app/api/admin/drivers/gender-verification/route.ts", "PATCH"],
     ["app/api/admin/rides/route.ts", "GET"],
   ];
 
@@ -1415,6 +1416,232 @@ test("admin user listing searches name or email and applies role and active filt
   assert.ok(queryCalls.some((call) => call[0] === "ilike" && call[1] === "email"));
 });
 
+test("admin gender verification updates only gender_verified for drivers with a set gender", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const updates = [];
+  let driverRow = {
+    id: driverId,
+    role: "driver",
+    gender: null,
+    gender_verified: false,
+  };
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "users");
+      let updatePayload;
+      const query = {
+        select: () => query,
+        eq: () => query,
+        update: (payload) => {
+          updatePayload = payload;
+          return query;
+        },
+        maybeSingle: async () => {
+          if (updatePayload) {
+            updates.push(updatePayload);
+            return {
+              data: {
+                id: driverId,
+                full_name: "Aisha Khan",
+                gender: driverRow.gender,
+                gender_verified: updatePayload.gender_verified,
+              },
+              error: null,
+            };
+          }
+          return { data: driverRow, error: null };
+        },
+      };
+      return query;
+    },
+  };
+
+  const route = loadTypeScript(
+    "app/api/admin/drivers/gender-verification/route.ts",
+    {
+      "@/lib/api/auth": {
+        requireAdmin: async () => ({ supabase, user: { id: "admin-id" } }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+    }
+  );
+
+  const missingGender = await route.PATCH(
+    new Request(
+      "https://trustgo.example/api/admin/drivers/gender-verification",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ driverId, genderVerified: true }),
+      }
+    )
+  );
+  assert.equal(missingGender.status, 409);
+  assert.equal(updates.length, 0);
+
+  driverRow = {
+    id: driverId,
+    role: "driver",
+    gender: "female",
+    gender_verified: false,
+  };
+  const verified = await route.PATCH(
+    new Request(
+      "https://trustgo.example/api/admin/drivers/gender-verification",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ driverId, genderVerified: true }),
+      }
+    )
+  );
+  assert.equal(verified.status, 200);
+  assert.equal(verified.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual(updates, [{ gender_verified: true }]);
+
+  driverRow = {
+    id: driverId,
+    role: "passenger",
+    gender: "female",
+    gender_verified: false,
+  };
+  const nonDriver = await route.PATCH(
+    new Request(
+      "https://trustgo.example/api/admin/drivers/gender-verification",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ driverId, genderVerified: true }),
+      }
+    )
+  );
+  assert.equal(nonDriver.status, 404);
+});
+
+test("unapproved drivers do not receive pending rides and cannot accept bookings", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+
+  const ridesQuery = (data) => {
+    const query = {
+      select: () => query,
+      eq: () => query,
+      is: () => query,
+      order: () => query,
+      limit: () => query,
+      maybeSingle: async () => ({ data, error: null }),
+      then: (resolve, reject) =>
+        Promise.resolve({ data, error: null }).then(resolve, reject),
+    };
+    return query;
+  };
+
+  const ridesSupabase = {
+    schema: () => ridesSupabase,
+    from: (table) => {
+      if (table === "users") {
+        return ridesQuery({
+          gender: "female",
+          gender_verified: true,
+          accept_male_passengers: false,
+        });
+      }
+      if (table === "driver_verification_applications") {
+        return ridesQuery(null);
+      }
+      if (table === "rides") {
+        return ridesQuery([{ id: rideId, status: "pending" }]);
+      }
+      if (table === "ride_driver_rejections") {
+        return ridesQuery([]);
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async () => ({ data: [{ completed_rides: 0 }], error: null }),
+  };
+
+  const driverRidesRoute = loadTypeScript("app/api/driver/rides/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({
+        supabase: ridesSupabase,
+        user: { id: driverId },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const ridesResult = await driverRidesRoute.GET(
+    new Request("https://trustgo.example/api/driver/rides")
+  );
+  assert.equal(ridesResult.status, 200);
+  assert.deepEqual(ridesResult.body.data.pendingRides, []);
+
+  let rideUpdateAttempted = false;
+  const acceptSupabase = {
+    schema: () => acceptSupabase,
+    from: (table) => {
+      if (table === "rides") {
+        return {
+          ...ridesQuery({ id: rideId, ride_category: "Standard", ride_type: "Standard" }),
+          update: () => {
+            rideUpdateAttempted = true;
+            return ridesQuery(null);
+          },
+        };
+      }
+      if (table === "driver_locations") {
+        return ridesQuery({
+          is_online: true,
+          is_available: true,
+          updated_at: new Date().toISOString(),
+        });
+      }
+      if (table === "vehicles") {
+        return ridesQuery({
+          id: vehicleId,
+          vehicle_type: "Standard",
+          is_verified: true,
+        });
+      }
+      if (table === "driver_verification_applications") {
+        return ridesQuery(null);
+      }
+      if (table === "users") {
+        return ridesQuery({ gender: "female", gender_verified: true });
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const acceptRoute = loadTypeScript("app/api/driver/rides/accept/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({
+        supabase: acceptSupabase,
+        user: { id: driverId },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const acceptResult = await acceptRoute.POST(
+    new Request("https://trustgo.example/api/driver/rides/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, vehicleId }),
+    })
+  );
+  assert.equal(acceptResult.status, 403);
+  assert.equal(acceptResult.body.error.code, "DRIVER_REQUIRED");
+  assert.equal(rideUpdateAttempted, false);
+});
+
 test("admin account status updates only is_active and cannot target the current admin", async () => {
   const updates = [];
   const supabase = {
@@ -1665,7 +1892,7 @@ test("driver verification migration keeps the bucket private and forbids direct 
   );
 });
 
-test("keeps approved nearby-driver RPC argument names aligned with migration 008", () => {
+test("keeps approved nearby-driver RPC argument names aligned with migration 009", () => {
   const routeSource = fs.readFileSync(
     path.resolve(__dirname, "..", "app/api/rides/nearby/route.ts"),
     "utf8"
@@ -1674,7 +1901,7 @@ test("keeps approved nearby-driver RPC argument names aligned with migration 008
     path.resolve(
       __dirname,
       "..",
-      "supabase/migrations/008_driver_verification_workflow.sql"
+      "supabase/migrations/009_gender_aware_matching.sql"
     ),
     "utf8"
   );
@@ -1688,9 +1915,11 @@ test("keeps approved nearby-driver RPC argument names aligned with migration 008
   assert.ok(call);
   assert.ok(signature);
   assert.deepEqual(
-    [...call[1].matchAll(/\b(p_(?:lat|lng|radius_km|ride_category|stale_minutes)):/g)].map(
-      ([, name]) => name
-    ),
+    [
+      ...call[1].matchAll(
+        /\b(p_(?:lat|lng|radius_km|ride_category|stale_minutes|driver_gender_preference)):/g
+      ),
+    ].map(([, name]) => name),
     signature[1]
       .split(",")
       .map((argument) => argument.trim().match(/^(p_[a-z_]+)/)?.[1])
@@ -1730,7 +1959,16 @@ test("booking calculates fare from server fare rows and route distance", async (
   };
   let fetchError;
   const supabase = {
+    schema: () => supabase,
     from(table) {
+      if (table === "users") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { gender: "female" }, error: null }),
+        };
+        return query;
+      }
       if (table === "ride_fare_configs") {
         return {
           select() {
@@ -1769,6 +2007,7 @@ test("booking calculates fare from server fare rows and route distance", async (
     },
     "@/lib/api/validation": validation,
     "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
     "@/lib/geo": {
       haversineDistanceKm: () => 8,
     },
@@ -1862,4 +2101,294 @@ test("booking calculates fare from server fare rows and route distance", async (
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("gender-aware matching rules cover all passenger/driver gender combinations and block forged requests", () => {
+  // Female passenger preferences
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Standard", "female"),
+    { ok: true, preference: "female" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Standard", "male"),
+    { ok: true, preference: "male" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Standard", "either"),
+    { ok: true, preference: "either" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Women Driver", undefined),
+    { ok: true, preference: "female" }
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("female", "Women Driver", "male").ok,
+    false
+  );
+
+  // Male passenger restrictions (forged female / either / Women Driver rejected)
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", undefined),
+    { ok: true, preference: "male" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", "male"),
+    { ok: true, preference: "male" }
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", "female").ok,
+    false
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", "either").ok,
+    false
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("male", "Women Driver", "female").ok,
+    false
+  );
+
+  // Driver matching matrix:
+  // 1) Women Driver / female preference: only gender-verified female drivers
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "female",
+      rideCategory: "Women Driver",
+      driverGender: "female",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: false,
+    }),
+    true
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "female",
+      rideCategory: "Women Driver",
+      driverGender: "female",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "female",
+      rideCategory: "Standard",
+      driverGender: "male",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+
+  // 2) Male passenger (preference = male): male drivers OR female drivers with opt-in ON
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "male",
+      driverGenderPreference: "male",
+      rideCategory: "Standard",
+      driverGender: "male",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    true
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "male",
+      driverGenderPreference: "male",
+      rideCategory: "Standard",
+      driverGender: "female",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "male",
+      driverGenderPreference: "male",
+      rideCategory: "Standard",
+      driverGender: "female",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: true,
+    }),
+    true
+  );
+
+  // 3) Female passenger choosing "either": male drivers or verified female drivers
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "either",
+      rideCategory: "Standard",
+      driverGender: "male",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    true
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "either",
+      rideCategory: "Standard",
+      driverGender: "female",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+});
+
+test("booking and nearby APIs reject forged female/Women Driver requests from male passengers", async () => {
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "users") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { gender: "male" }, error: null }),
+        };
+        return query;
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async () => {
+      throw new Error("RPC must not run for forged gender preferences.");
+    },
+  };
+
+  const nearbyRoute = loadTypeScript("app/api/rides/nearby/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({
+        supabase,
+        user: { id: "male-passenger" },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const forgedNearby = await nearbyRoute.GET(
+    new Request(
+      "https://trustgo.example/api/rides/nearby?lat=31.5&lng=74.3&radiusKm=5&rideCategory=Standard&driverGenderPreference=female"
+    )
+  );
+  assert.equal(forgedNearby.status, 403);
+  assert.equal(forgedNearby.body.error.code, "PASSENGER_REQUIRED");
+
+  const bookingRoute = loadTypeScript("app/api/rides/book/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({
+        supabase,
+        user: { id: "male-passenger" },
+      }),
+    },
+    "@/lib/api/validation": validation,
+    "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
+    "@/lib/geo": { haversineDistanceKm: () => 8 },
+    "@/lib/pricing": pricing,
+    "next/server": {},
+  });
+
+  const forgedBooking = await bookingRoute.POST(
+    new Request("https://trustgo.example/api/rides/book", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pickup: { name: "Origin", lat: 31.5, lng: 74.3 },
+        destination: { name: "Destination", lat: 31.6, lng: 74.4 },
+        rideCategory: "Women Driver",
+        paymentMethod: "cash",
+      }),
+    })
+  );
+  assert.equal(forgedBooking.status, 403);
+  assert.equal(forgedBooking.body.error.code, "PASSENGER_REQUIRED");
+});
+
+test("female driver cannot accept male-preference ride when accept_male_passengers is disabled", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+  let updateAttempted = false;
+
+  const query = (data) => {
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      is: () => builder,
+      limit: () => builder,
+      maybeSingle: async () => ({ data, error: null }),
+    };
+    return builder;
+  };
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "rides") {
+        return {
+          ...query({
+            id: rideId,
+            ride_category: "Standard",
+            ride_type: "Standard",
+            driver_gender_preference: "male",
+          }),
+          update: () => {
+            updateAttempted = true;
+            return query(null);
+          },
+        };
+      }
+      if (table === "driver_locations") {
+        return query({
+          is_online: true,
+          is_available: true,
+          updated_at: new Date().toISOString(),
+        });
+      }
+      if (table === "vehicles") {
+        return query({ id: vehicleId, vehicle_type: "Standard", is_verified: true });
+      }
+      if (table === "driver_verification_applications") {
+        return query({ id: "approved-app" });
+      }
+      if (table === "users") {
+        return query({
+          gender: "female",
+          gender_verified: true,
+          accept_male_passengers: false,
+        });
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const acceptRoute = loadTypeScript("app/api/driver/rides/accept/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase, user: { id: driverId } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const result = await acceptRoute.POST(
+    new Request("https://trustgo.example/api/driver/rides/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, vehicleId }),
+    })
+  );
+  assert.equal(result.status, 403);
+  assert.equal(result.body.error.code, "DRIVER_REQUIRED");
+  assert.equal(updateAttempted, false);
 });

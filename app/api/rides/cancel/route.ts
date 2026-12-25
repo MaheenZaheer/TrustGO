@@ -74,6 +74,25 @@ export async function POST(request: Request) {
       );
     }
 
+    if (data.driver_id) {
+      const { error: notifError } = await supabase
+        .schema("public")
+        .from("notifications")
+        .insert({
+          user_id: data.driver_id,
+          ride_id: data.id,
+          type: "ride_cancelled",
+          title: "Ride Cancelled by Passenger",
+          message: "The passenger cancelled this booking.",
+        });
+      if (notifError) {
+        console.error(
+          "[POST /api/rides/cancel] notification insert failed:",
+          notifError
+        );
+      }
+    }
+
     return apiSuccess({ booking: data as RideRecord });
   } catch (error) {
     return apiErrorResponse(error, "POST /api/rides/cancel");

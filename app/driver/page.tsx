@@ -22,6 +22,7 @@ type DriverProfile = {
   role: string;
   gender: string | null;
   gender_verified: boolean;
+  accept_male_passengers?: boolean;
   is_active: boolean;
 };
 
@@ -82,6 +83,7 @@ export default function DriverDashboardPage() {
   const [vehiclePlate, setVehiclePlate] = useState("");
   const [savingSetup, setSavingSetup] = useState(false);
   const [genderInput, setGenderInput] = useState("");
+  const [acceptMalePassengers, setAcceptMalePassengers] = useState(false);
 
   // Rides state
   const [pendingRides, setPendingRides] = useState<RideRecord[]>([]);
@@ -285,6 +287,7 @@ export default function DriverDashboardPage() {
         }
         setProfile(typedProfile);
         setGenderInput(typedProfile.gender?.toLowerCase() || "");
+        setAcceptMalePassengers(typedProfile.accept_male_passengers === true);
         if (dashboard.issues?.length) {
           setError(dashboard.issues.join(" "));
         }
@@ -552,10 +555,17 @@ export default function DriverDashboardPage() {
       const profileResponse = await fetch("/api/driver/profile", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gender: genderInput }),
+        body: JSON.stringify({
+          gender: genderInput,
+          acceptMalePassengers:
+            genderInput === "female" ? acceptMalePassengers : false,
+        }),
       });
       const profileResult = await readApiResponse<{
-        profile: Pick<DriverProfile, "id" | "gender" | "gender_verified">;
+        profile: Pick<
+          DriverProfile,
+          "id" | "gender" | "gender_verified" | "accept_male_passengers"
+        >;
       }>(profileResponse);
       setProfile((current) =>
         current
@@ -563,8 +573,13 @@ export default function DriverDashboardPage() {
               ...current,
               gender: profileResult.profile.gender,
               gender_verified: profileResult.profile.gender_verified,
+              accept_male_passengers:
+                profileResult.profile.accept_male_passengers,
             }
           : current
+      );
+      setAcceptMalePassengers(
+        profileResult.profile.accept_male_passengers === true
       );
 
       const response = await fetch("/api/driver/vehicle", {
@@ -1129,7 +1144,13 @@ export default function DriverDashboardPage() {
                   </label>
                   <select
                     value={genderInput}
-                    onChange={(event) => setGenderInput(event.target.value)}
+                    onChange={(event) => {
+                      const nextGender = event.target.value;
+                      setGenderInput(nextGender);
+                      if (nextGender !== "female") {
+                        setAcceptMalePassengers(false);
+                      }
+                    }}
                     required
                     className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
                   >
@@ -1143,6 +1164,26 @@ export default function DriverDashboardPage() {
                     Women Driver eligibility stays disabled until an administrator verifies this information.
                   </p>
                 </div>
+                {genderInput === "female" && (
+                  <label className="flex items-start gap-2.5 rounded-xl border border-[#dcece5] bg-[#f7fbf9] p-3 text-xs text-[#315b55]">
+                    <input
+                      type="checkbox"
+                      checked={acceptMalePassengers}
+                      onChange={(event) =>
+                        setAcceptMalePassengers(event.target.checked)
+                      }
+                      className="mt-0.5 h-4 w-4 rounded border-[#d7e6df] text-[#078879]"
+                    />
+                    <span>
+                      <span className="font-semibold text-[#183b38]">
+                        Allow male passengers to book my rides
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-[#607a75]">
+                        Off by default. Enable only if you explicitly want to receive ride requests from male passengers.
+                      </span>
+                    </span>
+                  </label>
+                )}
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#315b55]">
                     Vehicle category

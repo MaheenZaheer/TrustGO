@@ -11,7 +11,7 @@ export async function GET(request: Request) {
       supabase
         .schema("public")
         .from("users")
-        .select("id, full_name, email, phone, role, gender, gender_verified, is_active")
+        .select("id, full_name, email, phone, role, gender, gender_verified, accept_male_passengers, is_active")
         .eq("id", user.id)
         .maybeSingle(),
       supabase
@@ -97,19 +97,39 @@ export async function PUT(request: Request) {
     } catch {
       throw new ApiError("INVALID_REQUEST", "Invalid request body.", 400);
     }
+    if (!isRecord(body)) {
+      throw new ApiError("INVALID_REQUEST", "Invalid request body.", 400);
+    }
     const gender =
-      isRecord(body) && typeof body.gender === "string"
+      typeof body.gender === "string"
         ? body.gender.trim().toLowerCase()
         : "";
     if (!ALLOWED_GENDERS.some((allowedGender) => allowedGender === gender)) {
       throw new ApiError("INVALID_REQUEST", "Select a valid gender.", 400);
     }
+    const hasAcceptMale = Object.hasOwn(body, "acceptMalePassengers");
+    if (hasAcceptMale && typeof body.acceptMalePassengers !== "boolean") {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        "Male passenger permission must be true or false.",
+        400
+      );
+    }
+
+    const updatePayload: { gender: string; accept_male_passengers?: boolean } = {
+      gender,
+    };
+    if (gender !== "female") {
+      updatePayload.accept_male_passengers = false;
+    } else if (hasAcceptMale) {
+      updatePayload.accept_male_passengers = body.acceptMalePassengers as boolean;
+    }
 
     const { data, error } = await supabase
       .from("users")
-      .update({ gender })
+      .update(updatePayload)
       .eq("id", user.id)
-      .select("id, gender, gender_verified")
+      .select("id, gender, gender_verified, accept_male_passengers")
       .single();
 
     if (error || !data) {

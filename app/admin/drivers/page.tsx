@@ -13,6 +13,7 @@ type Vehicle = {
   make: string | null;
   model: string | null;
   color: string | null;
+  registration_number: string | null;
   is_verified: boolean;
 };
 
@@ -38,18 +39,26 @@ type Application = {
 type Driver = {
   id: string;
   full_name: string | null;
+  email: string | null;
+  phone: string | null;
+  gender: string | null;
+  gender_verified: boolean;
   is_active: boolean;
   vehicles: Vehicle[];
   applications: Application[];
 };
+
+type StatusFilter = "all" | "pending" | "approved" | "rejected" | "unsubmitted";
 
 export default function AdminDriversPage() {
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
   const [busyApplicationId, setBusyApplicationId] = useState("");
+  const [busyGenderDriverId, setBusyGenderDriverId] = useState("");
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -147,6 +156,54 @@ export default function AdminDriversPage() {
     }
   }
 
+  async function toggleGenderVerification(driver: Driver) {
+    const nextVerified = !driver.gender_verified;
+    if (nextVerified && !driver.gender?.trim()) {
+      setError("Driver must set their gender before it can be verified.");
+      return;
+    }
+
+    setBusyGenderDriverId(driver.id);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/drivers/gender-verification", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          driverId: driver.id,
+          genderVerified: nextVerified,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.error?.message ?? "Gender verification could not be updated."
+        );
+      }
+      setMessage(
+        nextVerified
+          ? `Gender verified for ${driver.full_name || "driver"}.`
+          : `Gender verification revoked for ${driver.full_name || "driver"}.`
+      );
+      setRefreshKey((key) => key + 1);
+    } catch (genderError) {
+      setError(
+        genderError instanceof Error
+          ? genderError.message
+          : "Gender verification could not be updated."
+      );
+    } finally {
+      setBusyGenderDriverId("");
+    }
+  }
+
+  const filteredDrivers = drivers.filter((driver) => {
+    if (statusFilter === "all") return true;
+    if (statusFilter === "unsubmitted") return driver.applications.length === 0;
+    return driver.applications.some((application) => application.status === statusFilter);
+  });
+
   return (
     <div className="mx-auto max-w-6xl">
       <header className="mb-6">
@@ -173,28 +230,89 @@ export default function AdminDriversPage() {
         </p>
       )}
 
+      <section aria-label="Filter driver applications" className="mb-5 flex flex-wrap gap-2">
+        {(
+          [
+            ["all", "All drivers"],
+            ["pending", "Pending review"],
+            ["approved", "Approved"],
+            ["rejected", "Rejected"],
+            ["unsubmitted", "Not submitted"],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setStatusFilter(value)}
+            className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
+              statusFilter === value
+                ? "bg-[#0D7A66] text-white"
+                : "border border-gray-200 bg-white text-gray-700 hover:bg-gray-50"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </section>
+
       <section aria-label="Driver verification applications" className="space-y-5">
         {loading ? (
           <p className="rounded-xl border border-gray-100 bg-white p-6 text-gray-500">
             Loading applications…
           </p>
-        ) : drivers.length === 0 ? (
+        ) : filteredDrivers.length === 0 ? (
           <p className="rounded-xl border border-gray-100 bg-white p-6 text-gray-500">
-            No driver accounts found.
+            No matching driver accounts found.
           </p>
         ) : (
-          drivers.map((driver) => (
+          filteredDrivers.map((driver) => (
             <article
               key={driver.id}
               className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm"
             >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-semibold text-gray-900">
-                  {driver.full_name || "Name unavailable"}
-                </h2>
-                <span className="text-sm text-gray-600">
-                  Account {driver.is_active ? "active" : "inactive"}
-                </span>
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-gray-900">
+                    {driver.full_name || "Name unavailable"}
+                  </h2>
+                  <p className="mt-1 text-xs text-gray-600">
+                    {driver.email || "No email"} · {driver.phone || "No phone"}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="rounded-full bg-gray-100 px-2.5 py-1 capitalize text-gray-700">
+                      Gender: {driver.gender || "Not set"}
+                    </span>
+                    <span
+                      className={`rounded-full px-2.5 py-1 font-medium ${
+                        driver.gender_verified
+                          ? "bg-emerald-50 text-emerald-700"
+                          : "bg-amber-50 text-amber-800"
+                      }`}
+                    >
+                      {driver.gender_verified ? "Gender verified" : "Gender unverified"}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex flex-col items-end gap-2">
+                  <span className="text-sm text-gray-600">
+                    Account {driver.is_active ? "active" : "inactive"}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={
+                      busyGenderDriverId === driver.id ||
+                      (!driver.gender_verified && !driver.gender?.trim())
+                    }
+                    onClick={() => void toggleGenderVerification(driver)}
+                    className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                  >
+                    {busyGenderDriverId === driver.id
+                      ? "Saving…"
+                      : driver.gender_verified
+                        ? "Revoke gender verification"
+                        : "Verify driver gender"}
+                  </button>
+                </div>
               </div>
               {driver.applications.length === 0 ? (
                 <p className="mt-3 text-sm text-gray-500">
@@ -228,7 +346,12 @@ export default function AdminDriversPage() {
                             </p>
                             {vehicle && (
                               <p className="mt-2 text-sm text-gray-700">
-                                {[vehicle.make, vehicle.model, vehicle.vehicle_type]
+                                {[
+                                  vehicle.make,
+                                  vehicle.model,
+                                  vehicle.vehicle_type,
+                                  vehicle.registration_number,
+                                ]
                                   .filter(Boolean)
                                   .join(" · ")}
                                 {vehicle.color ? ` · ${vehicle.color}` : ""}

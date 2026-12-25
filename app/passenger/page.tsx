@@ -90,6 +90,11 @@ export default function PassengerPage() {
   const [pricingConfigReady, setPricingConfigReady] = useState(false);
   const [selectedCategoryName, setSelectedCategoryName] =
     useState<string>("Standard");
+  const [passengerGender, setPassengerGender] = useState<"" | "female" | "male">("");
+  const [savingGender, setSavingGender] = useState(false);
+  const [driverGenderPreference, setDriverGenderPreference] = useState<
+    "female" | "male" | "either"
+  >("either");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
 
   const [routeCoordinates, setRouteCoordinates] = useState<[number, number][]>(
@@ -138,6 +143,22 @@ export default function PassengerPage() {
     () => ({ lat: pickup.lat, lng: pickup.lng }),
     [pickup.lat, pickup.lng]
   );
+
+  // Load passenger profile gender
+  const loadPassengerProfile = useCallback(async () => {
+    const response = await fetch("/api/passenger/profile", { cache: "no-store" });
+    const result = await readApiResponse<{
+      profile: { gender: string | null };
+    }>(response);
+    const normalized = result.profile.gender?.trim().toLowerCase();
+    if (normalized === "female" || normalized === "male") {
+      setPassengerGender(normalized);
+      setDriverGenderPreference(normalized === "female" ? "either" : "male");
+    } else {
+      setPassengerGender("");
+      setDriverGenderPreference("male");
+    }
+  }, []);
 
   // Load validated fare rates through the server API; no client-side fallback is used.
   const loadFareConfigs = useCallback(async () => {
@@ -213,12 +234,25 @@ export default function PassengerPage() {
     [loadDriverDetailsForRides]
   );
 
+  const effectiveDriverGenderPreference = useMemo<
+    "female" | "male" | "either"
+  >(() => {
+    if (selectedCategory?.rideCategory.toLowerCase() === "women driver") {
+      return "female";
+    }
+    if (passengerGender !== "female") {
+      return "male";
+    }
+    return driverGenderPreference;
+  }, [selectedCategory, passengerGender, driverGenderPreference]);
+
   // Fetch nearby available drivers within configurable radius from Supabase RPC
   const loadNearbyDrivers = useCallback(
     async (
       center: GeoPoint,
       radiusKm: number,
-      rideCategory: string
+      rideCategory: string,
+      preference: "female" | "male" | "either"
     ) => {
       if (!userId) return;
       const requestId = ++nearbyRequestId.current;
@@ -231,6 +265,7 @@ export default function PassengerPage() {
           lng: String(center.lng),
           radiusKm: String(radiusKm),
           rideCategory,
+          driverGenderPreference: preference,
         });
         const response = await fetch(`/api/rides/nearby?${params}`, {
           cache: "no-store",
@@ -360,6 +395,7 @@ export default function PassengerPage() {
       setUserEmail(data.user.email ?? "");
       try {
         await Promise.all([
+          loadPassengerProfile(),
           loadFareConfigs(),
           loadPassengerRides(),
         ]);
@@ -388,7 +424,7 @@ export default function PassengerPage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [supabase, router, loadFareConfigs, loadPassengerRides]);
+  }, [supabase, router, loadPassengerProfile, loadFareConfigs, loadPassengerRides]);
 
   // Get passenger's current GPS position on mount
   useEffect(() => {
@@ -406,7 +442,8 @@ export default function PassengerPage() {
       void loadNearbyDrivers(
         driverSearchCenter,
         searchRadiusKm,
-        selectedCategory.rideCategory
+        selectedCategory.rideCategory,
+        effectiveDriverGenderPreference
       );
     }, 0);
 
@@ -423,7 +460,8 @@ export default function PassengerPage() {
           void loadNearbyDrivers(
             driverSearchCenter,
             searchRadiusKm,
-            selectedCategory.rideCategory
+            selectedCategory.rideCategory,
+            effectiveDriverGenderPreference
           );
         }
       )
@@ -433,7 +471,8 @@ export default function PassengerPage() {
       void loadNearbyDrivers(
         driverSearchCenter,
         searchRadiusKm,
-        selectedCategory.rideCategory
+        selectedCategory.rideCategory,
+        effectiveDriverGenderPreference
       );
     }, 15000);
 
@@ -449,6 +488,7 @@ export default function PassengerPage() {
     driverSearchCenter,
     searchRadiusKm,
     selectedCategory,
+    effectiveDriverGenderPreference,
     loadNearbyDrivers,
   ]);
 
@@ -725,6 +765,7 @@ export default function PassengerPage() {
           pickup,
           destination,
           rideCategory: selectedCategory.rideCategory,
+          driverGenderPreference: effectiveDriverGenderPreference,
           paymentMethod,
         }),
       });
@@ -795,6 +836,36 @@ export default function PassengerPage() {
       );
     } finally {
       setCancellingId(null);
+    }
+  }
+
+  async function handleSavePassengerGender(nextGender: "female" | "male") {
+    setSavingGender(true);
+    setError("");
+    try {
+      const response = await fetch("/api/passenger/profile", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gender: nextGender }),
+      });
+      await readApiResponse<{ profile: { id: string; gender: string } }>(response);
+      setPassengerGender(nextGender);
+      if (nextGender !== "female") {
+        setDriverGenderPreference("male");
+        if (selectedCategory?.rideCategory.toLowerCase() === "women driver") {
+          setSelectedCategoryName("Standard");
+        }
+      } else {
+        setDriverGenderPreference("either");
+      }
+    } catch (genderError) {
+      setError(
+        genderError instanceof Error
+          ? genderError.message
+          : "Could not save your gender preference."
+      );
+    } finally {
+      setSavingGender(false);
     }
   }
 
@@ -1252,17 +1323,22 @@ export default function PassengerPage() {
                   const preview = calculateFareBreakdown(option, distanceKm);
                   const isSelected =
                     selectedCategory?.rideCategory === option.rideCategory;
+                  const isWomenCategory =
+                    option.rideCategory.toLowerCase() === "women driver";
+                  const categoryDisabled =
+                    isWomenCategory && passengerGender !== "female";
 
                   return (
                     <button
                       key={option.rideCategory}
                       type="button"
+                      disabled={categoryDisabled}
                       onClick={() => setSelectedCategoryName(option.rideCategory)}
                       className={`rounded-xl border p-4 text-left transition ${
                         isSelected
                           ? "border-[#078879] bg-[#e0f2eb]/60 ring-1 ring-[#078879]"
                           : "border-[#dcece5] hover:border-[#078879]"
-                      }`}
+                      } disabled:cursor-not-allowed disabled:opacity-50`}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <span className="text-2xl">{option.icon}</span>
@@ -1300,6 +1376,76 @@ export default function PassengerPage() {
                     </button>
                   );
                 })}
+              </div>
+
+              {/* Passenger Gender & Driver Gender Preference */}
+              <div className="mt-4 space-y-3 rounded-xl border border-[#e3eee9] bg-[#f7fbf9] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                      Your gender
+                    </p>
+                    <p className="text-[11px] text-[#607a75]">
+                      Used to enforce gender-aware driver matching.
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    {(["female", "male"] as const).map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        disabled={savingGender}
+                        onClick={() => void handleSavePassengerGender(option)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize transition ${
+                          passengerGender === option
+                            ? "border-[#078879] bg-[#078879] text-white"
+                            : "border-[#d7e6df] bg-white text-[#315b55] hover:border-[#078879]"
+                        } disabled:opacity-50`}
+                      >
+                        {option}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#078879]">
+                    Driver gender preference
+                  </p>
+                  {selectedCategory?.rideCategory.toLowerCase() ===
+                  "women driver" ? (
+                    <p className="text-xs font-medium text-[#315b55]">
+                      Female driver (verified) — required for Women Driver rides.
+                    </p>
+                  ) : passengerGender === "female" ? (
+                    <div className="grid grid-cols-3 gap-2">
+                      {(
+                        [
+                          ["either", "Either driver"],
+                          ["female", "Female driver"],
+                          ["male", "Male driver"],
+                        ] as const
+                      ).map(([value, label]) => (
+                        <button
+                          key={value}
+                          type="button"
+                          onClick={() => setDriverGenderPreference(value)}
+                          className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                            driverGenderPreference === value
+                              ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
+                              : "border-[#dcece5] bg-white text-[#52716c] hover:border-[#078879]"
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs font-medium text-[#52716c]">
+                      Male driver (or female drivers who opted in to accept male passengers).
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -1514,7 +1660,8 @@ export default function PassengerPage() {
                       void loadNearbyDrivers(
                         driverSearchCenter,
                         searchRadiusKm,
-                        selectedCategory.rideCategory
+                        selectedCategory.rideCategory,
+                        effectiveDriverGenderPreference
                       )
                     }
                     disabled={driversLoading || !selectedCategory}

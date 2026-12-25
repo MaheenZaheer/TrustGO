@@ -87,6 +87,31 @@ export function requirePaymentMethod(value: unknown): PaymentMethod {
   return paymentMethod;
 }
 
+export function requireDriverGenderPreference(
+  value: unknown
+): "female" | "male" | "either" {
+  if (typeof value !== "string") {
+    throw new ApiError(
+      "INVALID_REQUEST",
+      "Select a valid driver gender preference.",
+      400
+    );
+  }
+  const preference = value.trim().toLowerCase();
+  if (
+    preference !== "female" &&
+    preference !== "male" &&
+    preference !== "either"
+  ) {
+    throw new ApiError(
+      "INVALID_REQUEST",
+      "Select a valid driver gender preference.",
+      400
+    );
+  }
+  return preference;
+}
+
 export function requireAddress(value: unknown, label: string): string {
   if (typeof value !== "string") {
     throw new ApiError("INVALID_REQUEST", `Enter a valid ${label}.`, 400);
