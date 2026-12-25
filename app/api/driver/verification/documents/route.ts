@@ -133,7 +133,7 @@ export async function POST(request: Request) {
 
     const { data: pendingApplication, error: pendingError } = await supabase
       .schema("public")
-      .from("driver_verification_applications")
+      .from("driver_verifications")
       .select("id, vehicle_id")
       .eq("driver_id", user.id)
       .eq("status", "pending")
@@ -159,7 +159,7 @@ export async function POST(request: Request) {
     if (!pendingApplication) {
       const { data: approvedApplication, error: approvedError } = await supabase
         .schema("public")
-        .from("driver_verification_applications")
+        .from("driver_verifications")
         .select("id")
         .eq("driver_id", user.id)
         .eq("status", "approved")
@@ -182,7 +182,7 @@ export async function POST(request: Request) {
 
       const { data: createdApplication, error: createError } = await supabase
         .schema("public")
-        .from("driver_verification_applications")
+        .from("driver_verifications")
         .insert({ driver_id: user.id, vehicle_id: vehicleId })
         .select("id")
         .single();
