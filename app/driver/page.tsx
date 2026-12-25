@@ -5,6 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
+import {
+  DRIVER_DOCUMENT_LABELS,
+  REQUIRED_DRIVER_DOCUMENT_TYPES,
+  type DriverDocumentType,
+} from "@/lib/driver-verification";
 import { formatRelativeTime } from "@/lib/geo";
 import {
   formatCurrencyPkr,
@@ -61,6 +66,9 @@ export default function DriverDashboardPage() {
   const [vehicle, setVehicle] = useState<VehicleRecord | null>(null);
   const [verificationApplication, setVerificationApplication] =
     useState<DriverVerificationApplication | null>(null);
+  const [verificationDocuments, setVerificationDocuments] = useState<
+    Array<{ id: string; document_type: DriverDocumentType }>
+  >([]);
   const [verificationLoaded, setVerificationLoaded] = useState(false);
   const [locationRow, setLocationRow] = useState<DriverLocationRecord | null>(
     null
@@ -343,14 +351,17 @@ export default function DriverDashboardPage() {
           });
           const verification = await readApiResponse<{
             application: DriverVerificationApplication | null;
+            documents: Array<{ id: string; document_type: DriverDocumentType }>;
           }>(verificationResponse);
           if (active) {
             setVerificationApplication(verification.application);
+            setVerificationDocuments(verification.documents ?? []);
             setVerificationLoaded(true);
           }
         } catch {
           if (active) {
             setVerificationApplication(null);
+            setVerificationDocuments([]);
             setVerificationLoaded(true);
             setError(
               "Your verification status could not be checked. You cannot go online until it is available."
@@ -609,35 +620,44 @@ export default function DriverDashboardPage() {
     setSavingSetup(true);
 
     try {
-      const profileResponse = await fetch("/api/driver/profile", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          gender: genderInput,
-          acceptMalePassengers:
-            genderInput === "female" ? acceptMalePassengers : false,
-        }),
-      });
-      const profileResult = await readApiResponse<{
-        profile: Pick<
-          DriverProfile,
-          "id" | "gender" | "gender_verified" | "accept_male_passengers"
-        >;
-      }>(profileResponse);
-      setProfile((current) =>
-        current
-          ? {
-              ...current,
-              gender: profileResult.profile.gender,
-              gender_verified: profileResult.profile.gender_verified,
-              accept_male_passengers:
-                profileResult.profile.accept_male_passengers,
-            }
-          : current
-      );
-      setAcceptMalePassengers(
-        profileResult.profile.accept_male_passengers === true
-      );
+      const profileNeedsUpdate =
+        Boolean(genderInput) &&
+        (genderInput !== (profile?.gender?.toLowerCase() ?? "") ||
+          (genderInput === "female"
+            ? acceptMalePassengers !== (profile?.accept_male_passengers === true)
+            : profile?.accept_male_passengers === true));
+
+      if (profileNeedsUpdate) {
+        const profileResponse = await fetch("/api/driver/profile", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            gender: genderInput,
+            acceptMalePassengers:
+              genderInput === "female" ? acceptMalePassengers : false,
+          }),
+        });
+        const profileResult = await readApiResponse<{
+          profile: Pick<
+            DriverProfile,
+            "id" | "gender" | "gender_verified" | "accept_male_passengers"
+          >;
+        }>(profileResponse);
+        setProfile((current) =>
+          current
+            ? {
+                ...current,
+                gender: profileResult.profile.gender,
+                gender_verified: profileResult.profile.gender_verified,
+                accept_male_passengers:
+                  profileResult.profile.accept_male_passengers,
+              }
+            : current
+        );
+        setAcceptMalePassengers(
+          profileResult.profile.accept_male_passengers === true
+        );
+      }
 
       const response = await fetch("/api/driver/vehicle", {
         method: "PUT",
@@ -978,6 +998,61 @@ export default function DriverDashboardPage() {
             {message}
           </div>
         )}
+
+        {verificationLoaded &&
+          (!vehicle?.is_verified ||
+            verificationApplication?.status !== "approved") && (() => {
+            const uploadedTypes = new Set(
+              verificationDocuments.map((doc) => doc.document_type)
+            );
+            const missingDocs = REQUIRED_DRIVER_DOCUMENT_TYPES.filter(
+              (type) => !uploadedTypes.has(type)
+            );
+            return (
+              <section
+                aria-label="Driver verification onboarding status"
+                className="mb-6 rounded-2xl border border-amber-200 bg-amber-50/90 p-5 text-sm text-amber-950"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                      Availability Locked Until Verification Approval
+                    </p>
+                    <h2 className="mt-1 text-base font-extrabold">
+                      {!vehicle
+                        ? "Step 1: Add your vehicle details below"
+                        : verificationApplication?.status === "rejected"
+                          ? "Application Rejected — Re-upload Required Documents"
+                          : verificationApplication?.status === "pending" &&
+                              missingDocs.length === 0
+                            ? "Application Pending Admin Review"
+                            : "Step 2: Upload Required Verification Documents"}
+                    </h2>
+                    <p className="mt-1 text-xs leading-5 text-amber-900">
+                      {!vehicle
+                        ? "Save your gender and vehicle details first, then submit all 6 verification documents for review."
+                        : verificationApplication?.status === "rejected"
+                          ? `Reason: ${
+                              verificationApplication.rejection_reason ||
+                              "Please upload clearer documents."
+                            }`
+                          : missingDocs.length > 0
+                            ? `Missing documents (${missingDocs.length}): ${missingDocs
+                                .map((t) => DRIVER_DOCUMENT_LABELS[t])
+                                .join(", ")}.`
+                            : "All 6 required documents are submitted. You will be able to go online once an administrator approves your application."}
+                    </p>
+                  </div>
+                  <Link
+                    href="/driver/verification"
+                    className="shrink-0 rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62]"
+                  >
+                    Open Verification Portal →
+                  </Link>
+                </div>
+              </section>
+            );
+          })()}
 
         <section className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
 import { readApiResponse } from "@/lib/api/client";
@@ -20,7 +20,7 @@ type SharedJourney = {
   active_sos: boolean;
 };
 
-export default function SharedJourneyPage() {
+function SharedJourneyContent() {
   const params = useParams<{ token: string }>();
   const token = params?.token ?? "";
   const [journey, setJourney] = useState<SharedJourney | null>(null);
@@ -153,5 +153,21 @@ export default function SharedJourneyPage() {
         )}
       </div>
     </main>
+  );
+}
+
+export default function SharedJourneyPage() {
+  return (
+    <Suspense
+      fallback={
+        <main className="min-h-screen bg-[#f7fbf9] px-4 py-10 text-[#183b38]">
+          <div className="mx-auto max-w-2xl rounded-2xl border border-[#d6e9e4] bg-white p-8 text-center text-sm text-[#52716c] shadow-sm">
+            Loading live shared journey...
+          </div>
+        </main>
+      }
+    >
+      <SharedJourneyContent />
+    </Suspense>
   );
 }

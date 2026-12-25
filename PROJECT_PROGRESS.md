@@ -2,7 +2,7 @@
 
 **Date:** 25 December 2026  
 **Reference:** `TrustGO_Project_Proposal.docx`  
-**Repository State:** Commit `3a5b8ba` + Journey Safety, Admin Incident/Audit, and UI consistency updates (`010_journey_safety_and_audit.sql`, safety APIs, passenger/driver/admin dashboards, and tests).
+**Repository State:** Commit `3a5b8ba` + Passenger/Driver/Verification UX fixes, `GET /api/auth/me`, Journey Safety (`010_journey_safety_and_audit.sql`), Admin Safety & Audit logs, Next.js production build fix (`/share/[token]`), and 47 automated tests.
 
 > **Verification Note:** All automated checks below run against mocked Supabase clients in `tests/backend.test.mjs`. Live end-to-end behavior against a deployed Supabase project has **not** been executed or verified in this environment.
 
@@ -42,13 +42,19 @@
    - Enforced 4-digit Ride PIN verification in `PATCH /api/driver/rides/status` before transitioning `accepted` → `ongoing`, and added lifecycle/safety notifications.
    - Integrated SOS button (confirming server delivery), Ride PIN display/input, Trusted Contacts, Live Share, safety alerts, and notifications into `app/passenger/page.tsx` and `app/driver/page.tsx`.
 
-7. **Admin Safety, Audit Log & UI Consistency**
+7. **Passenger Role Detection, Fare Diagnostics & Verification Portal Redesign**
+   - Added `GET /api/auth/me` and updated `app/passenger/page.tsx` and `app/passenger/rides/page.tsx` to verify the persisted `public.users.role` before firing passenger-only APIs, preventing misleading `"Only passenger accounts can use this service."` errors and offering direct navigation to `/driver` or `/admin`.
+   - Improved `GET /api/rides/config` error diagnostics (explicitly referencing `004_reconcile_passenger_fare_config.sql`) and added a retry control in `app/passenger/page.tsx`.
+   - Decoupled profile gender updates from vehicle saves in `app/driver/page.tsx` and added a clear verification onboarding banner showing missing documents and why availability is locked until approval.
+   - Redesigned `app/driver/verification/page.tsx` with drag-and-drop upload cards, real XHR upload progress, file size/name feedback, required/optional/missing badges, document replacement support, and private 60-second signed URL viewing.
+
+8. **Admin Safety, Audit Log & UI Consistency**
    - Added `GET/PATCH /api/admin/safety`, `GET /api/admin/audit`, `lib/api/audit.ts`, `/admin/safety` (with Realtime updates), `/admin/audit`, and SOS/alert counters in `/api/admin/overview` & `/admin`.
    - Recorded admin audit logs across user status toggles, driver application decisions, gender verification, and SOS/alert resolution.
    - Harmonized TrustGO typography, `#078879` / `#f7fbf9` / `#dcece5` palette, and responsive layouts across admin, passenger, and driver portals.
 
-8. **Test Suite Repair & Expansion**
-   - Fixed 6 pre-existing `next/server` `connection()` test failures in `tests/backend.test.mjs` and added automated tests for safety utilities, Ride PIN enforcement, SOS authorization/confirmation, route deviation monitoring, trusted contacts, live sharing, and admin safety/audit logging.
+9. **Test Suite Repair & End-to-End Workflow Coverage**
+   - Fixed 6 pre-existing `next/server` `connection()` test failures in `tests/backend.test.mjs` and added automated tests for `/api/auth/me`, `/api/rides/config`, safety utilities, Ride PIN enforcement, SOS authorization/confirmation, route deviation monitoring, trusted contacts, live sharing, admin safety/audit logging, and the full end-to-end verification → approval → booking → PIN → SOS → completion workflow.
 
 ---
 
@@ -70,9 +76,13 @@
 | `lib/safety.ts` & `lib/api/audit.ts` | Implemented PIN helpers, route deviation/unusual stop evaluation, and admin audit logging. |
 | `app/api/passenger/trusted-contacts/route.ts`, `app/api/rides/pin/route.ts`, `app/api/rides/share/route.ts`, `app/api/share/[token]/route.ts`, `app/api/safety/sos/route.ts`, `app/api/safety/monitor/route.ts`, `app/api/notifications/route.ts` | Implemented backend APIs for trusted contacts, Ride PIN, live journey sharing, SOS incidents, journey monitoring, and notifications. |
 | `app/api/admin/safety/route.ts`, `app/api/admin/audit/route.ts`, `app/admin/safety/page.tsx`, `app/admin/audit/page.tsx` | Added admin SOS/alert response workflow, live Realtime incident feed, and admin audit history. |
-| `app/passenger/page.tsx`, `app/driver/page.tsx`, `app/share/[token]/page.tsx`, `app/admin/*` | Integrated safety toolkit, Ride PIN flow, notifications, public share viewer, and consistent TrustGO styling. |
+| `app/passenger/page.tsx`, `app/driver/page.tsx`, `app/share/[token]/page.tsx`, `app/admin/*` | Integrated safety toolkit, Ride PIN flow, notifications, `<Suspense>`-wrapped public share viewer, and consistent TrustGO styling. |
 | `.env.example` & `README.md` | Documented server-only `SUPABASE_SERVICE_ROLE_KEY` and migration `008` bucket requirement. |
-| `tests/backend.test.mjs` | Fixed `connection()` mock and expanded suite to 45 passing unit/API tests covering safety, matching, storage, and admin audit flows. |
+| `app/api/auth/me/route.ts` | Returns authenticated user's persisted `public.users` profile and role before portal-specific calls. |
+| `app/api/rides/config/route.ts` | Added explicit `schema("public")` and actionable fare-config migration diagnostics. |
+| `app/driver/verification/page.tsx` | Redesigned with drag-and-drop upload cards, real upload progress, required/missing badges, replacement flow, and 60s signed URLs. |
+| `app/passenger/rides/page.tsx` | Added persisted role check before calling passenger-only APIs. |
+| `tests/backend.test.mjs` | Fixed `connection()` mock and expanded suite to 47 passing unit/workflow tests covering auth/me, fare config, safety, matching, storage, and admin audit flows. |
 
 ---
 
@@ -80,7 +90,8 @@
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Unit / API Tests | `npm test` (`node --test`) | **45 passed, 0 failed** | Uses mocked Supabase clients; does not test live DB/RLS/Storage. |
+| Production Build | `npm run build` | **Passed (0 errors)** | Compiled and generated all 55 routes cleanly with `cacheComponents: true` (after initial `experimental.agentUpgrade` security nudge stop). |
+| Unit / API Tests | `npm test` (`node --test`) | **47 passed, 0 failed** | Uses mocked Supabase clients; covers full mocked workflow end-to-end. |
 | TypeScript | `npx --no-install tsc --noEmit` | **Passed (0 errors)** | Clean across all app and lib files. |
 | Linter | `npm run lint` | **Passed (0 errors)** | Clean across all project files. |
 
@@ -101,7 +112,7 @@
 | **NFR1** | Security: least-privilege access to personal and ride data | **Partially completed** | Server RBAC, RLS, private bucket, admin audit log, and safe error responses implemented; API rate limiting and E2EE chat are not implemented. |
 | **NFR2** | Reliability: one active ride per driver; no double acceptance | **Requires live Supabase verification** | Unique index (`idx_rides_one_active_per_driver`) and advisory lock in `005` + API checks implemented; needs live DB verification. |
 | **NFR3** | Usability: responsive layouts and accessible controls | **Partially completed** | Consistent TrustGO responsive Tailwind layouts implemented across portals; formal accessibility/contrast/keyboard audit not yet performed. |
-| **NFR4** | Maintainability: versioned migrations and automated tests | **Partially completed** | 45 unit tests and migrations `000`–`010` exist; a baseline schema migration (`users`, `vehicles`, `rides` creation) is missing, and integration/E2E tests are pending. |
+| **NFR4** | Maintainability: versioned migrations and automated tests | **Partially completed** | 47 unit/workflow tests and migrations `000`–`010` exist; a baseline schema migration (`users`, `vehicles`, `rides` creation) is missing, and integration/E2E tests are pending. |
 | **NFR5** | Availability and performance targets | **Not implemented** | Targets not defined or load-tested; public OSRM/Nominatim endpoints are unsuited for production scale. |
 
 ### Other Proposal Deliverables & Controls

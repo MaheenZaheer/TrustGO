@@ -185,22 +185,6 @@ export default function PassengerPage() {
     [pickup.lat, pickup.lng]
   );
 
-  // Load passenger profile gender
-  const loadPassengerProfile = useCallback(async () => {
-    const response = await fetch("/api/passenger/profile", { cache: "no-store" });
-    const result = await readApiResponse<{
-      profile: { gender: string | null };
-    }>(response);
-    const normalized = result.profile.gender?.trim().toLowerCase();
-    if (normalized === "female" || normalized === "male") {
-      setPassengerGender(normalized);
-      setDriverGenderPreference(normalized === "female" ? "either" : "male");
-    } else {
-      setPassengerGender("");
-      setDriverGenderPreference("male");
-    }
-  }, []);
-
   const loadTrustedContacts = useCallback(async () => {
     try {
       const response = await fetch("/api/passenger/trusted-contacts", {

@@ -21,6 +21,7 @@ export default function PassengerRidesPage() {
   const router = useRouter();
 
   const [userId, setUserId] = useState("");
+  const [accountRole, setAccountRole] = useState<string | null>(null);
   const [rides, setRides] = useState<RideRecord[]>([]);
   const [driversByRide, setDriversByRide] = useState<
     Record<string, AssignedDriverDetails>
@@ -95,16 +96,39 @@ export default function PassengerRidesPage() {
     let active = true;
 
     async function init() {
-      const { data, error: authError } = await supabase.auth.getUser();
-      if (!active) return;
+      try {
+        const { data, error: authError } = await supabase.auth.getUser();
+        if (!active) return;
 
-      if (authError || !data.user) {
-        router.replace("/login");
-        return;
+        if (authError || !data.user) {
+          router.replace("/login");
+          return;
+        }
+
+        const meResponse = await fetch("/api/auth/me", { cache: "no-store" });
+        const meResult = await readApiResponse<{
+          profile: { id: string; role: string };
+        }>(meResponse);
+        if (!active) return;
+
+        setAccountRole(meResult.profile.role);
+        if (meResult.profile.role !== "passenger") {
+          setLoading(false);
+          return;
+        }
+
+        setUserId(data.user.id);
+        await loadRides();
+      } catch (initError) {
+        if (active) {
+          setError(
+            initError instanceof Error
+              ? initError.message
+              : "Could not verify your passenger account."
+          );
+          setLoading(false);
+        }
       }
-
-      setUserId(data.user.id);
-      await loadRides();
     }
 
     void init();
@@ -202,6 +226,34 @@ export default function PassengerRidesPage() {
     }
     return rides;
   }, [rides, filter]);
+
+  if (!loading && accountRole && accountRole !== "passenger") {
+    const portalHref =
+      accountRole === "driver"
+        ? "/driver"
+        : accountRole === "admin"
+          ? "/admin"
+          : "/login";
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] px-4 text-[#183b38]">
+        <div className="w-full max-w-md rounded-2xl border border-[#dcece5] bg-white p-6 text-center shadow-sm">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#078879]">
+            TrustGO Role Protection
+          </p>
+          <h1 className="mt-2 text-xl font-extrabold">Passenger Bookings Only</h1>
+          <p className="mt-2 text-sm text-[#607a75]">
+            Your signed-in account has the &ldquo;{accountRole}&rdquo; role.
+          </p>
+          <Link
+            href={portalHref}
+            className="mt-5 inline-block rounded-xl bg-[#078879] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#066e62]"
+          >
+            Go to your portal →
+          </Link>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f7fbf9] text-[#183b38]">
