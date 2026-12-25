@@ -365,7 +365,7 @@ npm install
 
 ### Environment Variables
 
-Create a `.env.local` file in the project root.
+Create a `.env.local` file in the project root (you can copy `.env.example` as a starting point).
 
 The current authentication setup uses these public Supabase configuration variables:
 
@@ -375,9 +375,15 @@ NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
 ```
 
-Check the project's existing environment-variable references and `.env.example` before adding any additional variables.
+Private driver verification document uploads and short-lived signed URLs also require the **server-only** Supabase service-role key:
 
-Never commit `.env.local`, passwords, API secrets or service-role keys to GitHub.
+```env
+SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
+```
+
+- Never prefix `SUPABASE_SERVICE_ROLE_KEY` with `NEXT_PUBLIC_`.
+- Never commit `.env.local`, passwords, API secrets or service-role keys to GitHub.
+- Migration `008_driver_verification_workflow.sql` must be applied in Supabase to create the private `trustgo-driver-verification` bucket, verification tables, and Storage RLS policies.
 
 ### Run the Development Server
 

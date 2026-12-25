@@ -60,7 +60,28 @@ const transitions = loadTypeScript("lib/api/ride-transitions.ts", {
   "@/lib/pricing": pricing,
 });
 const driverEligibility = loadTypeScript("lib/driver-eligibility.ts");
+const driverVerification = loadTypeScript("lib/driver-verification.ts");
+const driverVerificationStorage = loadTypeScript(
+  "lib/supabase/driver-verification-storage.ts",
+  {
+    "server-only": {},
+    "@supabase/supabase-js": {
+      createClient: () => {
+        throw new Error("Unit test must not create a live Supabase client.");
+      },
+    },
+    "@/lib/driver-verification": driverVerification,
+  }
+);
 const authRole = loadTypeScript("lib/auth/role.ts");
+
+function loadAuthApi(supabaseServerMock) {
+  return loadTypeScript("lib/api/auth.ts", {
+    "@/lib/supabase/server": supabaseServerMock,
+    "./response": response,
+    "next/server": { connection: async () => {} },
+  });
+}
 
 const validFareRows = [
   ["Standard", 100, 35],
@@ -363,12 +384,9 @@ test("driver API authorizes the authenticated driver's persisted profile only", 
       };
     },
   };
-  const testDriverApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => supabase,
-      createBearerClient: () => supabase,
-    },
-    "./response": response,
+  const testDriverApi = loadAuthApi({
+    createClient: async () => supabase,
+    createBearerClient: () => supabase,
   });
 
   const result = await testDriverApi.requireDriver();
@@ -456,12 +474,9 @@ test("driver API rejects passenger roles and explains missing profiles", async (
         }),
       }),
     };
-    const api = loadTypeScript("lib/api/auth.ts", {
-      "@/lib/supabase/server": {
-        createClient: async () => supabase,
-        createBearerClient: () => supabase,
-      },
-      "./response": response,
+    const api = loadAuthApi({
+      createClient: async () => supabase,
+      createBearerClient: () => supabase,
     });
 
     return api.requireDriver();
@@ -516,14 +531,11 @@ test("supports a valid cookie session and validates a Bearer access token", asyn
   let supabase;
   const cookieSupabase = makeSupabase("passenger");
   supabase = cookieSupabase;
-  const cookieApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => cookieSupabase,
-      createBearerClient: () => {
-        throw new Error("Cookie auth must not create a Bearer client.");
-      },
+  const cookieApi = loadAuthApi({
+    createClient: async () => cookieSupabase,
+    createBearerClient: () => {
+      throw new Error("Cookie auth must not create a Bearer client.");
     },
-    "./response": response,
   });
 
   const cookieContext = await cookieApi.requirePassenger(
@@ -535,17 +547,14 @@ test("supports a valid cookie session and validates a Bearer access token", asyn
   let validatedToken;
   const bearerSupabase = makeSupabase("driver");
   supabase = bearerSupabase;
-  const bearerApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => {
-        throw new Error("Bearer auth must not fall back to cookies.");
-      },
-      createBearerClient: (token) => {
-        validatedToken = token;
-        return bearerSupabase;
-      },
+  const bearerApi = loadAuthApi({
+    createClient: async () => {
+      throw new Error("Bearer auth must not fall back to cookies.");
     },
-    "./response": response,
+    createBearerClient: (token) => {
+      validatedToken = token;
+      return bearerSupabase;
+    },
   });
 
   const bearerContext = await bearerApi.requireDriver(
@@ -580,12 +589,9 @@ test("rejects missing, invalid, expired, and malformed authentication", async ()
         getUser: async () => authResult ?? { data: { user: null }, error: null },
       },
     };
-    return loadTypeScript("lib/api/auth.ts", {
-      "@/lib/supabase/server": {
-        createClient: async () => supabase,
-        createBearerClient: createBearerClient ?? (() => supabase),
-      },
-      "./response": response,
+    return loadAuthApi({
+      createClient: async () => supabase,
+      createBearerClient: createBearerClient ?? (() => supabase),
     });
   };
 
@@ -662,12 +668,9 @@ test("authorizes from the persisted active profile and rejects client role claim
         return builder;
       },
     };
-    return loadTypeScript("lib/api/auth.ts", {
-      "@/lib/supabase/server": {
-        createClient: async () => supabase,
-        createBearerClient: () => supabase,
-      },
-      "./response": response,
+    return loadAuthApi({
+      createClient: async () => supabase,
+      createBearerClient: () => supabase,
     });
   }
 
@@ -758,6 +761,8 @@ test("every admin API requires the persisted admin authorization helper", async 
           data: { signedUrl: "https://storage.example/signed" },
           error: null,
         }),
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
       },
     });
     const request = new Request(`https://trustgo.example/${file}`, {
@@ -801,6 +806,8 @@ test("driver verification APIs reject non-driver access before reading or signin
         createPrivateDriverDocumentSignedUrl: async () => {
           throw new Error("Unauthorized access must not sign documents.");
         },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
         uploadPrivateDriverDocument: async () => {
           throw new Error("Unauthorized access must not upload documents.");
         },
@@ -861,6 +868,8 @@ test("driver document signed URLs require document ownership and are not cacheab
             error: null,
           };
         },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
         uploadPrivateDriverDocument: async () => ({ error: null }),
         removePrivateDriverDocument: async () => ({ error: null }),
       },
@@ -908,6 +917,8 @@ test("driver document upload rejects forged MIME signatures before storage acces
           storageUploadAttempted = true;
           return { error: null };
         },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
         removePrivateDriverDocument: async () => ({ error: null }),
         createPrivateDriverDocumentSignedUrl: async () => ({
           data: { signedUrl: "https://storage.example/private-document" },
@@ -929,6 +940,301 @@ test("driver document upload rejects forged MIME signatures before storage acces
   );
   assert.equal(result.status, 400);
   assert.equal(storageUploadAttempted, false);
+});
+
+test("driver document upload creates an application in driver_verification_applications and records the document", async () => {
+  const queriedTables = [];
+  let insertedApplication;
+  let insertedDocument;
+  let uploadedPath;
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const applicationId = "33333333-3333-4333-8333-333333333333";
+
+  const supabase = {
+    schema: (schemaName) => {
+      assert.equal(schemaName, "public");
+      return supabase;
+    },
+    from: (table) => {
+      queriedTables.push(table);
+      if (table === "vehicles") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { id: vehicleId }, error: null }),
+        };
+        return query;
+      }
+      if (table === "driver_verification_applications") {
+        const filters = [];
+        return {
+          select: () => {
+            const query = {
+              eq: (column, value) => {
+                filters.push([column, value]);
+                return query;
+              },
+              maybeSingle: async () => ({ data: null, error: null }),
+            };
+            return query;
+          },
+          insert: (payload) => {
+            insertedApplication = payload;
+            return {
+              select: () => ({
+                single: async () => ({ data: { id: applicationId }, error: null }),
+              }),
+            };
+          },
+        };
+      }
+      if (table === "driver_verification_documents") {
+        return {
+          insert: (payload) => {
+            insertedDocument = payload;
+            return {
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    id: "44444444-4444-4444-8444-444444444444",
+                    document_type: payload.document_type,
+                    content_type: payload.content_type,
+                    size_bytes: payload.size_bytes,
+                    created_at: "2026-12-25T13:00:00.000Z",
+                  },
+                  error: null,
+                }),
+              }),
+            };
+          },
+        };
+      }
+      throw new Error(`Unexpected table queried: ${table}`);
+    },
+  };
+
+  const route = loadTypeScript(
+    "app/api/driver/verification/documents/route.ts",
+    {
+      "@/lib/api/driver": {
+        requireDriver: async () => ({
+          supabase,
+          user: { id: driverId },
+        }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": {
+        DRIVER_DOCUMENT_BUCKET: "trustgo-driver-verification",
+        DRIVER_DOCUMENT_MAX_SIZE: 10 * 1024 * 1024,
+        DRIVER_DOCUMENT_SIGNED_URL_SECONDS: 60,
+        isDriverDocumentType: (value) => value === "cnic_front",
+      },
+      "@/lib/supabase/driver-verification-storage": {
+        uploadPrivateDriverDocument: async (storagePath) => {
+          uploadedPath = storagePath;
+          return { error: null };
+        },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
+        removePrivateDriverDocument: async () => ({ error: null }),
+        createPrivateDriverDocumentSignedUrl: async () => ({
+          data: { signedUrl: "https://storage.example/private-document" },
+          error: null,
+        }),
+      },
+    }
+  );
+
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const formData = new FormData();
+  formData.set("vehicleId", vehicleId);
+  formData.set("documentType", "cnic_front");
+  formData.set("file", new File([jpegBytes], "cnic.jpg", { type: "image/jpeg" }));
+
+  const result = await route.POST(
+    new Request("https://trustgo.example/api/driver/verification/documents", {
+      method: "POST",
+      body: formData,
+    })
+  );
+
+  assert.equal(result.status, 201);
+  assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  assert.ok(!queriedTables.includes("driver_verifications"));
+  assert.deepEqual(insertedApplication, {
+    driver_id: driverId,
+    vehicle_id: vehicleId,
+  });
+  assert.ok(uploadedPath.startsWith(`${driverId}/${applicationId}/cnic_front/`));
+  assert.equal(insertedDocument.application_id, applicationId);
+  assert.equal(insertedDocument.driver_id, driverId);
+  assert.equal(insertedDocument.document_type, "cnic_front");
+  assert.equal(insertedDocument.storage_path, uploadedPath);
+  assert.equal(insertedDocument.content_type, "image/jpeg");
+  assert.equal(insertedDocument.size_bytes, jpegBytes.length);
+});
+
+test("private driver storage helper never uses public URLs, rejects traversal paths, and maps errors clearly", async () => {
+  const storageSource = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "lib/supabase/driver-verification-storage.ts"
+    ),
+    "utf8"
+  );
+  assert.doesNotMatch(storageSource, /getPublicUrl/);
+  assert.match(storageSource, /createSignedUrl/);
+
+  const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const originalServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    await assert.rejects(
+      driverVerificationStorage.createPrivateDriverDocumentSignedUrl(
+        "driver/application/cnic_front/file.jpg"
+      ),
+      /SUPABASE_SERVICE_ROLE_KEY/
+    );
+    await assert.rejects(
+      driverVerificationStorage.createPrivateDriverDocumentSignedUrl(
+        "../other-driver/file.jpg"
+      ),
+      /Invalid private driver document storage path/
+    );
+  } finally {
+    if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
+    if (originalServiceKey === undefined)
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = originalServiceKey;
+  }
+
+  assert.equal(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      new Error("Missing required server environment variable(s): SUPABASE_SERVICE_ROLE_KEY"),
+      "fallback"
+    ).status,
+    503
+  );
+  const bucketFailure =
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "Bucket not found", statusCode: "404" },
+      "fallback"
+    );
+  assert.equal(bucketFailure.status, 503);
+  assert.match(bucketFailure.message, /trustgo-driver-verification/);
+
+  const authFailure =
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "Invalid API key", statusCode: "401" },
+      "fallback"
+    );
+  assert.equal(authFailure.status, 503);
+  assert.match(authFailure.message, /SUPABASE_SERVICE_ROLE_KEY/);
+
+  assert.equal(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "mime type image/gif is not supported", statusCode: "400" },
+      "fallback"
+    ).status,
+    400
+  );
+  assert.equal(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "The object exceeded the maximum allowed size", statusCode: "413" },
+      "fallback"
+    ).status,
+    400
+  );
+  assert.deepEqual(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      new Error("unexpected internal detail"),
+      "Safe fallback message."
+    ),
+    { status: 500, message: "Safe fallback message." }
+  );
+});
+
+test("driver document upload returns a clear 503 when the private bucket is missing", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const applicationId = "33333333-3333-4333-8333-333333333333";
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "vehicles") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { id: vehicleId }, error: null }),
+        };
+        return query;
+      }
+      if (table === "driver_verification_applications") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({
+            data: { id: applicationId, vehicle_id: vehicleId },
+            error: null,
+          }),
+        };
+        return query;
+      }
+      throw new Error("Document row must not be inserted after upload failure.");
+    },
+  };
+  const route = loadTypeScript(
+    "app/api/driver/verification/documents/route.ts",
+    {
+      "@/lib/api/driver": {
+        requireDriver: async () => ({ supabase, user: { id: driverId } }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": driverVerification,
+      "@/lib/supabase/driver-verification-storage": {
+        uploadPrivateDriverDocument: async () => ({
+          error: { message: "Bucket not found", statusCode: "404" },
+        }),
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
+        removePrivateDriverDocument: async () => ({ error: null }),
+        createPrivateDriverDocumentSignedUrl: async () => ({
+          data: null,
+          error: null,
+        }),
+      },
+    }
+  );
+
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const formData = new FormData();
+    formData.set("vehicleId", vehicleId);
+    formData.set("documentType", "cnic_front");
+    formData.set(
+      "file",
+      new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "cnic.jpg", {
+        type: "image/jpeg",
+      })
+    );
+    const result = await route.POST(
+      new Request("https://trustgo.example/api/driver/verification/documents", {
+        method: "POST",
+        body: formData,
+      })
+    );
+    assert.equal(result.status, 503);
+    assert.match(result.body.error.message, /trustgo-driver-verification/);
+  } finally {
+    console.error = originalConsoleError;
+  }
 });
 
 test("admin verification decisions require rejection reasons and required documents", async () => {
@@ -1282,12 +1588,9 @@ test("a passenger cannot update a driver profile", async () => {
       return builder;
     },
   };
-  const authApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => supabase,
-      createBearerClient: () => supabase,
-    },
-    "./response": response,
+  const authApi = loadAuthApi({
+    createClient: async () => supabase,
+    createBearerClient: () => supabase,
   });
   const route = loadTypeScript("app/api/driver/profile/route.ts", {
     "@/lib/api/driver": { requireDriver: authApi.requireDriver },

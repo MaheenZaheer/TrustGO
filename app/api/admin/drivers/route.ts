@@ -11,7 +11,7 @@ export async function GET(request: Request) {
     const { data: drivers, error: driversError } = await supabase
       .schema("public")
       .from("users")
-      .select("id, full_name, is_active")
+      .select("id, full_name, email, phone, gender, gender_verified, is_active")
       .eq("role", "driver")
       .order("full_name", { ascending: true });
 
@@ -32,7 +32,7 @@ export async function GET(request: Request) {
     const { data: vehicles, error: vehiclesError } = await supabase
       .schema("public")
       .from("vehicles")
-      .select("id, driver_id, vehicle_type, make, model, color, is_verified")
+      .select("id, driver_id, vehicle_type, make, model, color, registration_number, is_verified")
       .in("driver_id", driverIds);
 
     if (vehiclesError) {

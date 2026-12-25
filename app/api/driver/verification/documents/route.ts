@@ -3,11 +3,13 @@ import { requireDriver } from "@/lib/api/driver";
 import {
   DRIVER_DOCUMENT_BUCKET,
   DRIVER_DOCUMENT_MAX_SIZE,
+  DRIVER_DOCUMENT_SIGNED_URL_SECONDS,
   isDriverDocumentType,
   type DriverDocumentType,
 } from "@/lib/driver-verification";
 import {
   createPrivateDriverDocumentSignedUrl,
+  describeDriverDocumentStorageError,
   removePrivateDriverDocument,
   uploadPrivateDriverDocument,
 } from "@/lib/supabase/driver-verification-storage";
@@ -133,7 +135,7 @@ export async function POST(request: Request) {
 
     const { data: pendingApplication, error: pendingError } = await supabase
       .schema("public")
-      .from("driver_verifications")
+      .from("driver_verification_applications")
       .select("id, vehicle_id")
       .eq("driver_id", user.id)
       .eq("status", "pending")
@@ -159,7 +161,7 @@ export async function POST(request: Request) {
     if (!pendingApplication) {
       const { data: approvedApplication, error: approvedError } = await supabase
         .schema("public")
-        .from("driver_verifications")
+        .from("driver_verification_applications")
         .select("id")
         .eq("driver_id", user.id)
         .eq("status", "approved")
@@ -182,7 +184,7 @@ export async function POST(request: Request) {
 
       const { data: createdApplication, error: createError } = await supabase
         .schema("public")
-        .from("driver_verifications")
+        .from("driver_verification_applications")
         .insert({ driver_id: user.id, vehicle_id: vehicleId })
         .select("id")
         .single();
@@ -206,18 +208,26 @@ export async function POST(request: Request) {
         file.type
       );
     } catch (storageError) {
+      const failure = describeDriverDocumentStorageError(
+        storageError,
+        "Private document storage is unavailable."
+      );
       throw new ApiError(
         "INTERNAL_ERROR",
-        "Private document storage is unavailable.",
-        503,
+        failure.message,
+        failure.status === 500 ? 503 : failure.status,
         storageError
       );
     }
     if (uploadResult.error) {
+      const failure = describeDriverDocumentStorageError(
+        uploadResult.error,
+        "The document could not be stored securely."
+      );
       throw new ApiError(
-        "INTERNAL_ERROR",
-        "The document could not be stored securely.",
-        500,
+        failure.status === 400 ? "INVALID_REQUEST" : "INTERNAL_ERROR",
+        failure.message,
+        failure.status,
         uploadResult.error
       );
     }
@@ -295,25 +305,33 @@ export async function GET(request: Request) {
         document.storage_path
       );
     } catch (storageError) {
+      const failure = describeDriverDocumentStorageError(
+        storageError,
+        "Private document viewing is unavailable."
+      );
       throw new ApiError(
         "INTERNAL_ERROR",
-        "Private document viewing is unavailable.",
-        503,
+        failure.message,
+        failure.status === 500 ? 503 : failure.status,
         storageError
       );
     }
     if (signedResult.error || !signedResult.data) {
+      const failure = describeDriverDocumentStorageError(
+        signedResult.error,
+        "The document could not be opened."
+      );
       throw new ApiError(
         "INTERNAL_ERROR",
-        "The document could not be opened.",
-        500,
+        failure.message,
+        failure.status,
         signedResult.error
       );
     }
 
     return apiPrivateSuccess({
       signedUrl: signedResult.data.signedUrl,
-      expiresInSeconds: 60,
+      expiresInSeconds: DRIVER_DOCUMENT_SIGNED_URL_SECONDS,
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/driver/verification/documents");
