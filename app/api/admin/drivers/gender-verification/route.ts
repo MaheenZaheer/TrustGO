@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/api/auth";
+import { recordAdminAuditLog } from "@/lib/api/audit";
 import {
   apiErrorResponse,
   ApiError,
@@ -8,7 +9,7 @@ import { isRecord, requireUuid } from "@/lib/api/validation";
 
 export async function PATCH(request: Request) {
   try {
-    const { supabase } = await requireAdmin(request);
+    const { supabase, user } = await requireAdmin(request);
 
     let body: unknown;
     try {
@@ -82,6 +83,17 @@ export async function PATCH(request: Request) {
         404
       );
     }
+
+    await recordAdminAuditLog(
+      supabase,
+      user.id,
+      body.genderVerified
+        ? "verify_driver_gender"
+        : "revoke_driver_gender_verification",
+      "user",
+      driverId,
+      { genderVerified: body.genderVerified }
+    );
 
     return apiPrivateSuccess({ driver: updated });
   } catch (error) {

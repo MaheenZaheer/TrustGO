@@ -99,6 +99,20 @@ export default function DriverDashboardPage() {
 
   const [loading, setLoading] = useState(true);
   const [busyRideId, setBusyRideId] = useState<string | null>(null);
+  const [ridePinInput, setRidePinInput] = useState("");
+  const [sosBusy, setSosBusy] = useState(false);
+  const [sosNotes, setSosNotes] = useState("");
+  const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
+  const [notifications, setNotifications] = useState<
+    Array<{
+      id: string;
+      title: string;
+      message: string;
+      type: string;
+      is_read: boolean;
+      created_at: string;
+    }>
+  >([]);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -109,6 +123,10 @@ export default function DriverDashboardPage() {
       ) ?? null,
     [myRides]
   );
+  const activeAssignedRideRef = useRef<RideRecord | null>(null);
+  useEffect(() => {
+    activeAssignedRideRef.current = activeAssignedRide;
+  }, [activeAssignedRide]);
 
   const loadPassengerDetails = useCallback(
     async (rideList: RideRecord[]) => {
@@ -146,6 +164,25 @@ export default function DriverDashboardPage() {
     },
     []
   );
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const response = await fetch("/api/notifications", { cache: "no-store" });
+      const result = await readApiResponse<{
+        notifications: Array<{
+          id: string;
+          title: string;
+          message: string;
+          type: string;
+          is_read: boolean;
+          created_at: string;
+        }>;
+      }>(response);
+      setNotifications(result.notifications);
+    } catch {
+      // Non-fatal if migration 010 is not yet applied
+    }
+  }, []);
 
   const loadDriverRides = useCallback(
     async () => {
@@ -205,6 +242,14 @@ export default function DriverDashboardPage() {
         }
         if (lat !== null && lng !== null) {
           setGpsStatus(`GPS synced (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
+          const activeRide = activeAssignedRideRef.current;
+          if (activeRide) {
+            void fetch("/api/safety/monitor", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ rideId: activeRide.id, lat, lng }),
+            }).catch(() => {});
+          }
         }
         return true;
       } catch (locationError) {
@@ -341,7 +386,7 @@ export default function DriverDashboardPage() {
         }
 
         if (typedProfile.role === "driver") {
-          await loadDriverRides();
+          await Promise.all([loadDriverRides(), loadNotifications()]);
         }
       } catch (loadError) {
         if (active) {
@@ -378,9 +423,9 @@ export default function DriverDashboardPage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [supabase, router, loadDriverRides, publishLocation]);
+  }, [supabase, router, loadDriverRides, loadNotifications, publishLocation]);
 
-  // Realtime subscription on rides for pending requests and assigned updates
+  // Realtime subscription on rides and notifications
   useEffect(() => {
     if (!userId || profile?.role !== "driver") return;
 
@@ -397,12 +442,24 @@ export default function DriverDashboardPage() {
           void loadDriverRides();
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void loadNotifications();
+        }
+      )
       .subscribe();
 
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [supabase, userId, profile?.role, loadDriverRides]);
+  }, [supabase, userId, profile?.role, loadDriverRides, loadNotifications]);
 
   // Continuous GPS watch while driver is online
   useEffect(() => {
@@ -667,6 +724,10 @@ export default function DriverDashboardPage() {
     nextStatus: "ongoing" | "completed" | "cancelled"
   ) {
     if (!userId) return;
+    if (nextStatus === "ongoing" && !/^[0-9]{4}$/.test(ridePinInput.trim())) {
+      setError("Enter the passenger's 4-digit Ride PIN before starting the ride.");
+      return;
+    }
     setError("");
     setMessage("");
     setBusyRideId(rideId);
@@ -675,9 +736,17 @@ export default function DriverDashboardPage() {
       const response = await fetch("/api/driver/rides/status", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rideId, status: nextStatus }),
+        body: JSON.stringify({
+          rideId,
+          status: nextStatus,
+          ...(nextStatus === "ongoing" ? { pin: ridePinInput.trim() } : {}),
+        }),
       });
       await readApiResponse<{ booking: RideRecord }>(response);
+
+      if (nextStatus === "ongoing") {
+        setRidePinInput("");
+      }
 
       if (
         (nextStatus === "completed" || nextStatus === "cancelled") &&
@@ -695,6 +764,62 @@ export default function DriverDashboardPage() {
       );
     } finally {
       setBusyRideId(null);
+    }
+  }
+
+  async function handleDriverSos() {
+    if (!activeAssignedRide) return;
+    setError("");
+    setSosConfirmedMessage("");
+    setSosBusy(true);
+    try {
+      const lat = coords?.lat ?? activeAssignedRide.pickup_latitude;
+      const lng = coords?.lng ?? activeAssignedRide.pickup_longitude;
+      const response = await fetch("/api/safety/sos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rideId: activeAssignedRide.id,
+          lat,
+          lng,
+          notes: sosNotes,
+        }),
+      });
+      const result = await readApiResponse<{
+        confirmed: boolean;
+        notificationDelivered: boolean;
+      }>(response);
+      if (result.confirmed) {
+        setSosConfirmedMessage(
+          result.notificationDelivered
+            ? "SOS alert confirmed and logged for TrustGO safety administrators."
+            : "SOS incident recorded for safety administrators."
+        );
+        setSosNotes("");
+      }
+    } catch (sosError) {
+      setError(
+        sosError instanceof Error
+          ? sosError.message
+          : "SOS could not be recorded. Call local emergency services directly."
+      );
+    } finally {
+      setSosBusy(false);
+    }
+  }
+
+  async function handleMarkNotificationsRead() {
+    try {
+      const response = await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markAllRead: true }),
+      });
+      if (response.ok) {
+        setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      }
+    } catch {
+      // Ignore transient errors
     }
   }
 
@@ -971,46 +1096,89 @@ export default function DriverDashboardPage() {
                   </p>
                 )}
 
-                <div className="mt-4 flex flex-wrap gap-2">
+                <div className="mt-4 space-y-3">
                   {activeAssignedRide.status === "accepted" && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-xl border border-[#cde5dc] bg-white p-3">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={ridePinInput}
+                        onChange={(e) =>
+                          setRidePinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
+                        }
+                        placeholder="4-digit Ride PIN"
+                        className="w-36 rounded-lg border border-[#d7e6df] px-3 py-1.5 font-mono text-sm font-bold tracking-widest outline-none focus:border-[#078879]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateRideStatus(activeAssignedRide.id, "ongoing")
+                        }
+                        disabled={busyRideId === activeAssignedRide.id}
+                        className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62] disabled:opacity-50"
+                      >
+                        Verify PIN & Start Ride
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    {activeAssignedRide.status === "ongoing" && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateRideStatus(
+                            activeAssignedRide.id,
+                            "completed"
+                          )
+                        }
+                        disabled={busyRideId === activeAssignedRide.id}
+                        className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        Complete Ride
+                      </button>
+                    )}
+
                     <button
                       type="button"
                       onClick={() =>
-                        handleUpdateRideStatus(activeAssignedRide.id, "ongoing")
+                        handleUpdateRideStatus(activeAssignedRide.id, "cancelled")
                       }
                       disabled={busyRideId === activeAssignedRide.id}
-                      className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62] disabled:opacity-50"
+                      className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
                     >
-                      Start Ride
+                      Cancel Ride
                     </button>
-                  )}
+                  </div>
 
-                  {activeAssignedRide.status === "ongoing" && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleUpdateRideStatus(
-                          activeAssignedRide.id,
-                          "completed"
-                        )
-                      }
-                      disabled={busyRideId === activeAssignedRide.id}
-                      className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                    >
-                      Complete Ride
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleUpdateRideStatus(activeAssignedRide.id, "cancelled")
-                    }
-                    disabled={busyRideId === activeAssignedRide.id}
-                    className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
-                  >
-                    Cancel Ride
-                  </button>
+                  <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/70 p-3">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-red-700">
+                      Driver Emergency SOS
+                    </p>
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                      <input
+                        value={sosNotes}
+                        onChange={(e) => setSosNotes(e.target.value)}
+                        maxLength={250}
+                        placeholder="Optional emergency details"
+                        className="min-w-0 flex-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-red-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleDriverSos()}
+                        disabled={sosBusy}
+                        className="rounded-xl bg-red-600 px-3.5 py-2 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {sosBusy ? "Sending..." : "SOS Alert"}
+                      </button>
+                    </div>
+                    {sosConfirmedMessage && (
+                      <p role="status" className="text-xs font-semibold text-red-800">
+                        {sosConfirmedMessage}
+                      </p>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
@@ -1144,6 +1312,7 @@ export default function DriverDashboardPage() {
                   </label>
                   <select
                     value={genderInput}
+                    disabled={profile.gender_verified || Boolean(vehicle?.is_verified)}
                     onChange={(event) => {
                       const nextGender = event.target.value;
                       setGenderInput(nextGender);
@@ -1152,7 +1321,7 @@ export default function DriverDashboardPage() {
                       }
                     }}
                     required
-                    className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                    className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879] disabled:bg-[#f2f9f6] disabled:text-[#607a75]"
                   >
                     <option value="" disabled>
                       Select gender
@@ -1272,6 +1441,38 @@ export default function DriverDashboardPage() {
                 </button>
               </div>
             </form>
+
+            {notifications.length > 0 && (
+              <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="text-lg font-bold">Notifications</h2>
+                  {notifications.some((n) => !n.is_read) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkNotificationsRead()}
+                      className="text-xs font-semibold text-[#078879] hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  {notifications.slice(0, 5).map((notif) => (
+                    <div
+                      key={notif.id}
+                      className={`rounded-xl border p-3 text-xs ${
+                        notif.is_read
+                          ? "border-[#e3eee9] bg-[#fbfdfc] text-[#607a75]"
+                          : "border-[#b8ddd0] bg-[#e0f2eb]/50 text-[#183b38]"
+                      }`}
+                    >
+                      <p className="font-bold">{notif.title}</p>
+                      <p className="mt-0.5">{notif.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
               <h2 className="mb-3 text-lg font-bold">

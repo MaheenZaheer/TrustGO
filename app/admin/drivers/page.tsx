@@ -207,9 +207,9 @@ export default function AdminDriversPage() {
   return (
     <div className="mx-auto max-w-6xl">
       <header className="mb-6">
-        <h1 className="text-3xl font-bold text-gray-900">Driver verification</h1>
-        <p className="mt-1 text-gray-500">
-          Review private application documents and record a final decision.
+        <h1 className="text-3xl font-extrabold text-[#183b38]">Driver verification</h1>
+        <p className="mt-1 text-sm text-[#607a75]">
+          Review private application documents, verify driver gender, and record a final decision.
         </p>
       </header>
 

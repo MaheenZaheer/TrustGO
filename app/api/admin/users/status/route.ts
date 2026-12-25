@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/api/auth";
+import { recordAdminAuditLog } from "@/lib/api/audit";
 import { isRecord, requireUuid } from "@/lib/api/validation";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
 
@@ -48,6 +49,15 @@ export async function PATCH(request: Request) {
     if (!data) {
       throw new ApiError("INVALID_REQUEST", "The requested user was not found.", 404);
     }
+
+    await recordAdminAuditLog(
+      supabase,
+      user.id,
+      body.isActive ? "activate_user" : "deactivate_user",
+      "user",
+      targetUserId,
+      { isActive: body.isActive }
+    );
 
     return apiSuccess({ user: data });
   } catch (error) {

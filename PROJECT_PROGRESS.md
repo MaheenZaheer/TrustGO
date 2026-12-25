@@ -2,7 +2,7 @@
 
 **Date:** 25 December 2026  
 **Reference:** `TrustGO_Project_Proposal.docx`  
-**Repository State:** Commit `3a5b8ba` + current working tree (`app/admin/drivers/page.tsx`, `app/api/driver/rides/route.ts`, `app/api/driver/rides/accept/route.ts`, `tests/backend.test.mjs`)
+**Repository State:** Commit `3a5b8ba` + Journey Safety, Admin Incident/Audit, and UI consistency updates (`010_journey_safety_and_audit.sql`, safety APIs, passenger/driver/admin dashboards, and tests).
 
 > **Verification Note:** All automated checks below run against mocked Supabase clients in `tests/backend.test.mjs`. Live end-to-end behavior against a deployed Supabase project has **not** been executed or verified in this environment.
 
@@ -35,8 +35,20 @@
    - Added `GET/PUT /api/passenger/profile` and passenger gender + driver preference UI (`app/passenger/page.tsx`) with server-side enforcement in `GET /api/rides/nearby` and `POST /api/rides/book` rejecting forged preferences (`403`).
    - Added female driver `accept_male_passengers` opt-in in `GET/PUT /api/driver/profile` and `app/driver/page.tsx`, plus matching checks in `GET /api/driver/rides` and `POST /api/driver/rides/accept`.
 
-6. **Test Suite Repair**
-   - Fixed 6 pre-existing `next/server` `connection()` test failures in `tests/backend.test.mjs` via `loadAuthApi` mock, restoring a 100% passing unit test suite.
+6. **Journey Safety, Ride PIN, Live Sharing & Notifications**
+   - Added `010_journey_safety_and_audit.sql` (`trusted_contacts`, `ride_pins`, `verify_ride_pin`, `sos_incidents`, `safety_alerts`, `ride_location_points`, `notifications`, `admin_audit_logs`, `rides.share_token`, `get_shared_journey` RPC, and Realtime publication).
+   - Added `lib/safety.ts` (4-digit PIN generator/validator, route-corridor distance calculation, route deviation & unusual stop detection).
+   - Added APIs: `/api/passenger/trusted-contacts`, `/api/rides/pin`, `/api/rides/share`, `/api/share/[token]` (+ public `/share/[token]` page), `/api/safety/sos`, `/api/safety/monitor`, and `/api/notifications`.
+   - Enforced 4-digit Ride PIN verification in `PATCH /api/driver/rides/status` before transitioning `accepted` → `ongoing`, and added lifecycle/safety notifications.
+   - Integrated SOS button (confirming server delivery), Ride PIN display/input, Trusted Contacts, Live Share, safety alerts, and notifications into `app/passenger/page.tsx` and `app/driver/page.tsx`.
+
+7. **Admin Safety, Audit Log & UI Consistency**
+   - Added `GET/PATCH /api/admin/safety`, `GET /api/admin/audit`, `lib/api/audit.ts`, `/admin/safety` (with Realtime updates), `/admin/audit`, and SOS/alert counters in `/api/admin/overview` & `/admin`.
+   - Recorded admin audit logs across user status toggles, driver application decisions, gender verification, and SOS/alert resolution.
+   - Harmonized TrustGO typography, `#078879` / `#f7fbf9` / `#dcece5` palette, and responsive layouts across admin, passenger, and driver portals.
+
+8. **Test Suite Repair & Expansion**
+   - Fixed 6 pre-existing `next/server` `connection()` test failures in `tests/backend.test.mjs` and added automated tests for safety utilities, Ride PIN enforcement, SOS authorization/confirmation, route deviation monitoring, trusted contacts, live sharing, and admin safety/audit logging.
 
 ---
 
@@ -51,9 +63,16 @@
 | `app/api/admin/drivers/gender-verification/route.ts` | New admin-only `PATCH` endpoint to manage `users.gender_verified`. |
 | `app/admin/drivers/page.tsx` | Added driver contact/gender/plate display, status filter tabs, and gender verification toggle UI. |
 | `app/api/driver/rides/route.ts` | Blocked unapproved drivers from receiving `pendingRides` at the API layer. |
-| `app/api/driver/rides/accept/route.ts` | Blocked unapproved drivers from accepting rides at the API layer. |
+| `app/api/driver/rides/accept/route.ts` | Blocked unapproved drivers from accepting rides at the API layer and sent acceptance notification. |
+| `app/api/driver/rides/status/route.ts` | Required 4-digit Ride PIN via `verify_ride_pin` before starting a ride and sent lifecycle notifications. |
+| `supabase/migrations/009_gender_aware_matching.sql` | Added `accept_male_passengers`, `driver_gender_preference`, RLS/triggers, and gender-aware nearby RPC. |
+| `supabase/migrations/010_journey_safety_and_audit.sql` | Added safety tables (`trusted_contacts`, `ride_pins`, `sos_incidents`, `safety_alerts`, `ride_location_points`, `notifications`), `admin_audit_logs`, and `get_shared_journey`. |
+| `lib/safety.ts` & `lib/api/audit.ts` | Implemented PIN helpers, route deviation/unusual stop evaluation, and admin audit logging. |
+| `app/api/passenger/trusted-contacts/route.ts`, `app/api/rides/pin/route.ts`, `app/api/rides/share/route.ts`, `app/api/share/[token]/route.ts`, `app/api/safety/sos/route.ts`, `app/api/safety/monitor/route.ts`, `app/api/notifications/route.ts` | Implemented backend APIs for trusted contacts, Ride PIN, live journey sharing, SOS incidents, journey monitoring, and notifications. |
+| `app/api/admin/safety/route.ts`, `app/api/admin/audit/route.ts`, `app/admin/safety/page.tsx`, `app/admin/audit/page.tsx` | Added admin SOS/alert response workflow, live Realtime incident feed, and admin audit history. |
+| `app/passenger/page.tsx`, `app/driver/page.tsx`, `app/share/[token]/page.tsx`, `app/admin/*` | Integrated safety toolkit, Ride PIN flow, notifications, public share viewer, and consistent TrustGO styling. |
 | `.env.example` & `README.md` | Documented server-only `SUPABASE_SERVICE_ROLE_KEY` and migration `008` bucket requirement. |
-| `tests/backend.test.mjs` | Fixed `connection()` mock for `lib/api/auth.ts` tests and added tests for document uploads, storage error mapping, admin gender verification, and unapproved driver blocking. |
+| `tests/backend.test.mjs` | Fixed `connection()` mock and expanded suite to 45 passing unit/API tests covering safety, matching, storage, and admin audit flows. |
 
 ---
 
@@ -61,9 +80,9 @@
 
 | Check | Command | Result | Notes |
 |---|---|---|---|
-| Unit / API Tests | `npm test` (`node --test`) | **39 passed, 0 failed** | Uses mocked Supabase clients; does not test live DB/RLS/Storage. |
+| Unit / API Tests | `npm test` (`node --test`) | **45 passed, 0 failed** | Uses mocked Supabase clients; does not test live DB/RLS/Storage. |
 | TypeScript | `npx --no-install tsc --noEmit` | **Passed (0 errors)** | Clean across all app and lib files. |
-| Linter | `npm run lint` | **Passed (0 errors, 1 warning)** | Pre-existing unused `unstable_rethrow` import in `app/admin/page.tsx`. |
+| Linter | `npm run lint` | **Passed (0 errors)** | Clean across all project files. |
 
 ---
 
@@ -78,32 +97,32 @@
 | **FR3** | Book, accept, cancel, and complete rides with controlled state changes | **Requires live Supabase verification** | APIs, `ride-transitions.ts`, and DB triggers (`001`, `005`) implemented; needs live end-to-end verification. |
 | **FR4** | Upload driver documents; admin approves or rejects | **Requires live Supabase verification** | Table mismatch & private storage fixed in code; requires `SUPABASE_SERVICE_ROLE_KEY` in `.env.local` and migration `008` in Supabase. |
 | **FR5** | Gender-aware matching preferences | **Requires live Supabase verification** | `009_gender_aware_matching.sql`, passenger/driver APIs, UI, and unit tests implemented; needs live DB verification. |
-| **FR6** | SOS, trusted contacts, and journey sharing | **Not implemented** | Proposed in proposal; no schema, APIs, or UI exist yet. |
-| **NFR1** | Security: least-privilege access to personal and ride data | **Partially completed** | Server RBAC, RLS, private bucket, and safe error responses implemented; API rate limiting, general admin audit log, and E2EE chat are not implemented. |
+| **FR6** | SOS, trusted contacts, and journey sharing | **Requires live Supabase verification** | `010_journey_safety_and_audit.sql`, APIs, `/share/[token]`, passenger/driver safety UIs, and unit tests implemented; needs live DB/Realtime verification. |
+| **NFR1** | Security: least-privilege access to personal and ride data | **Partially completed** | Server RBAC, RLS, private bucket, admin audit log, and safe error responses implemented; API rate limiting and E2EE chat are not implemented. |
 | **NFR2** | Reliability: one active ride per driver; no double acceptance | **Requires live Supabase verification** | Unique index (`idx_rides_one_active_per_driver`) and advisory lock in `005` + API checks implemented; needs live DB verification. |
-| **NFR3** | Usability: responsive layouts and accessible controls | **Partially completed** | Responsive Tailwind layouts implemented; formal accessibility/contrast/keyboard audit not yet performed. |
-| **NFR4** | Maintainability: versioned migrations and automated tests | **Partially completed** | 36 unit tests and migrations `000`–`008` exist; a baseline schema migration (`users`, `vehicles`, `rides` creation) is missing, and integration/E2E tests are pending. |
+| **NFR3** | Usability: responsive layouts and accessible controls | **Partially completed** | Consistent TrustGO responsive Tailwind layouts implemented across portals; formal accessibility/contrast/keyboard audit not yet performed. |
+| **NFR4** | Maintainability: versioned migrations and automated tests | **Partially completed** | 45 unit tests and migrations `000`–`010` exist; a baseline schema migration (`users`, `vehicles`, `rides` creation) is missing, and integration/E2E tests are pending. |
 | **NFR5** | Availability and performance targets | **Not implemented** | Targets not defined or load-tested; public OSRM/Nominatim endpoints are unsuited for production scale. |
 
 ### Other Proposal Deliverables & Controls
-- **Enterprise Dashboard (`3.1`):** Admin overview, user status management, ride monitoring, driver review, and gender verification are **Partially completed** (needs live Supabase verification); **General Admin Audit Log** is **Not implemented**.
+- **Enterprise Dashboard (`3.1`):** Admin overview, user status management, ride monitoring, driver/gender verification, safety/SOS incident management, and admin audit log are implemented (**Requires live Supabase verification**).
 - **Mobile Layer (`3.4`):** React Native + Expo Passenger and Driver apps are **Not implemented** (backend Bearer-token auth is ready).
-- **Safety & Messaging (`5`, `8`):** Ride start PIN, live photo/selfie liveness, route-deviation/stop detection, push notifications, payment gateway processing, and E2EE private chat are **Not implemented**.
+- **Safety & Messaging (`5`, `8`):** Ride start PIN, route-deviation/unusual-stop detection, and in-app notifications are implemented (**Requires live Supabase verification**). Live photo/selfie liveness, push notifications (FCM/APNs), payment gateway processing, and E2EE private chat are **Not implemented**.
 - **Explainer Video (`11`):** 90–120s Adobe After Effects presentation deliverable is **Not implemented**.
 
 ---
 
 ## 5. Missing Features & Dependencies
-- **Environment & Live DB Dependencies:** `SUPABASE_SERVICE_ROLE_KEY` must be set in `.env.local`; migrations `000`–`008` must be verified/applied on live Supabase; a **baseline schema migration** is needed to rebuild `users`, `vehicles`, and `rides` from scratch.
-- **Reliability & Security Gaps:** API rate limiting, configurable/hosted OSRM & Nominatim instances, general admin audit log table, and decoupling vehicle saves from gender updates in `app/driver/page.tsx`.
-- **Unbuilt Scope:** Mobile apps (React Native + Expo), SOS/trusted contacts/journey sharing, ride PIN, anomaly monitoring, push notifications, payment gateway, E2EE chat, and explainer video.
+- **Environment & Live DB Dependencies:** `SUPABASE_SERVICE_ROLE_KEY` must be set in `.env.local`; migrations `000`–`010` must be verified/applied on live Supabase; a **baseline schema migration** is needed to rebuild `users`, `vehicles`, and `rides` from scratch.
+- **External Service Dependencies:** Public OSRM (`router.project-osrm.org`) and Nominatim endpoints are suitable for development only; SMS/WhatsApp/push delivery to external phones requires an external provider (not configured).
+- **Reliability & Security Gaps:** API rate limiting, E2EE chat, live selfie liveness, and payment gateway integration.
+- **Unbuilt Scope:** Mobile apps (React Native + Expo) and explainer video.
 
 ---
 
 ## 6. Ordered Development Roadmap
-1. **Live Supabase & Environment Verification:** Configure `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, verify migrations `000`–`008` and private bucket `trustgo-driver-verification` on live Supabase, and run end-to-end manual/integration tests for Auth, booking, driver verification, and ride lifecycle.
-2. **Baseline Schema & Web Hardening:** Add a baseline schema migration (`users`, `vehicles`, `rides`), decouple vehicle setup from gender updates in `app/driver/page.tsx`, make OSRM URL configurable, and remove/gate `app/supabase-test/page.tsx`.
-3. **Security & Enterprise Completion:** Add API rate limiting, implement the admin audit log, complete gender-matching preferences, and run accessibility/responsive QA.
-4. **Mobile Platform (React Native + Expo):** Build Passenger and Driver mobile apps reusing existing Bearer-token APIs.
-5. **Safety System & Notifications:** Implement ride start PIN, trusted contacts, SOS workflow, journey sharing, route/stop monitoring, and push notifications.
-6. **System Testing, Deployment & Presentation:** Execute full system/UAT/OWASP ASVS testing, production deployment, monitoring setup, and produce the explainer video.
+1. **Live Supabase & Environment Verification:** Configure `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, apply/verify migrations `000`–`010` and private bucket `trustgo-driver-verification` on live Supabase, and verify Auth, booking, matching, safety, and admin flows end-to-end.
+2. **Baseline Schema & Production Hardening:** Add a baseline schema migration (`users`, `vehicles`, `rides`), configure self-hosted/managed OSRM & Nominatim, add API rate limiting, and gate/remove `app/supabase-test/page.tsx`.
+3. **Mobile Platform (React Native + Expo):** Build Passenger and Driver mobile apps reusing existing Bearer-token APIs.
+4. **External Notifications, Payments & E2EE Chat:** Integrate push/SMS notifications for SOS/trusted contacts, payment gateway processing, and MLS-based E2EE chat.
+5. **System Testing, Deployment & Presentation:** Execute full system/UAT/OWASP ASVS testing, production deployment, monitoring setup, and produce the explainer video.

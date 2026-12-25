@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/api/auth";
+import { recordAdminAuditLog } from "@/lib/api/audit";
 import { REQUIRED_DRIVER_DOCUMENT_TYPES } from "@/lib/driver-verification";
 import { isRecord, requireUuid } from "@/lib/api/validation";
 import {
@@ -9,7 +10,7 @@ import {
 
 export async function PATCH(request: Request) {
   try {
-    const { supabase } = await requireAdmin(request);
+    const { supabase, user } = await requireAdmin(request);
     let body: unknown;
     try {
       body = await request.json();
@@ -106,6 +107,15 @@ export async function PATCH(request: Request) {
         error
       );
     }
+
+    await recordAdminAuditLog(
+      supabase,
+      user.id,
+      `driver_application_${body.decision}`,
+      "driver_verification_application",
+      applicationId,
+      body.decision === "rejected" ? { rejectionReason } : {}
+    );
 
     return apiPrivateSuccess({ application: data });
   } catch (error) {

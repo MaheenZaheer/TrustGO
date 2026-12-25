@@ -1,0 +1,157 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { readApiResponse } from "@/lib/api/client";
+import { getStatusBadgeClasses, getStatusLabel } from "@/lib/rides";
+
+type SharedJourney = {
+  ride_id: string;
+  status: string;
+  ride_category: string;
+  pickup_address: string;
+  destination_address: string;
+  driver_first_name: string | null;
+  vehicle_summary: string | null;
+  latest_latitude: number | null;
+  latest_longitude: number | null;
+  latest_location_at: string | null;
+  active_sos: boolean;
+};
+
+export default function SharedJourneyPage() {
+  const params = useParams<{ token: string }>();
+  const token = params?.token ?? "";
+  const [journey, setJourney] = useState<SharedJourney | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const loadJourney = useCallback(async () => {
+    if (!token) return;
+    try {
+      const response = await fetch(`/api/share/${encodeURIComponent(token)}`, {
+        cache: "no-store",
+      });
+      const data = await readApiResponse<{ journey: SharedJourney }>(response);
+      setJourney(data.journey);
+      setError("");
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Shared journey could not be loaded."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    const initialTimer = window.setTimeout(() => {
+      void loadJourney();
+    }, 0);
+    const timer = window.setInterval(() => {
+      void loadJourney();
+    }, 10000);
+    return () => {
+      window.clearTimeout(initialTimer);
+      window.clearInterval(timer);
+    };
+  }, [loadJourney]);
+
+  return (
+    <main className="min-h-screen bg-[#f7fbf9] px-4 py-10 text-[#183b38]">
+      <div className="mx-auto max-w-2xl space-y-5">
+        <div className="flex items-center justify-between">
+          <Link href="/" className="text-2xl font-extrabold tracking-tight">
+            Trust<span className="text-[#078879]">GO</span>
+          </Link>
+          <span className="rounded-full bg-[#e0f2eb] px-3 py-1 text-xs font-bold text-[#078879]">
+            Live Shared Journey
+          </span>
+        </div>
+
+        {loading ? (
+          <div className="rounded-2xl border border-[#dcece5] bg-white p-6 text-sm text-[#607a75]">
+            Loading live journey status...
+          </div>
+        ) : error || !journey ? (
+          <div className="rounded-2xl border border-red-200 bg-red-50 p-6 text-sm text-red-700">
+            {error || "This shared journey is unavailable."}
+          </div>
+        ) : (
+          <section className="space-y-4 rounded-2xl border border-[#dcece5] bg-white p-6 shadow-sm">
+            {journey.active_sos && (
+              <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm font-bold text-red-700">
+                SOS Alert Active on this journey. TrustGO safety administrators have been notified.
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h1 className="text-xl font-extrabold">{journey.ride_category}</h1>
+                <p className="font-mono text-xs text-[#718c85]">
+                  Ride {journey.ride_id}
+                </p>
+              </div>
+              <span
+                className={`rounded-full border px-3 py-1 text-xs font-semibold ${getStatusBadgeClasses(
+                  journey.status
+                )}`}
+              >
+                {getStatusLabel(journey.status)}
+              </span>
+            </div>
+
+            <div className="space-y-2 rounded-xl bg-[#f7fbf9] p-4 text-sm">
+              <p>
+                <span className="font-semibold text-[#078879]">Pickup:</span>{" "}
+                {journey.pickup_address}
+              </p>
+              <p>
+                <span className="font-semibold text-rose-600">Destination:</span>{" "}
+                {journey.destination_address}
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl bg-[#f7fbf9] p-4 text-xs">
+                <p className="font-bold uppercase tracking-wider text-[#078879]">
+                  Driver & Vehicle
+                </p>
+                <p className="mt-1 font-semibold text-[#183b38]">
+                  {journey.driver_first_name || "Pending assignment"}
+                </p>
+                <p className="mt-0.5 text-[#52716c]">
+                  {journey.vehicle_summary || "—"}
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#f7fbf9] p-4 text-xs">
+                <p className="font-bold uppercase tracking-wider text-[#078879]">
+                  Latest Location
+                </p>
+                {journey.latest_latitude != null &&
+                journey.latest_longitude != null ? (
+                  <>
+                    <p className="mt-1 font-mono font-semibold text-[#183b38]">
+                      {journey.latest_latitude.toFixed(5)},{" "}
+                      {journey.latest_longitude.toFixed(5)}
+                    </p>
+                    {journey.latest_location_at && (
+                      <p className="mt-0.5 text-[#52716c]">
+                        Updated{" "}
+                        {new Date(journey.latest_location_at).toLocaleTimeString()}
+                      </p>
+                    )}
+                  </>
+                ) : (
+                  <p className="mt-1 text-[#52716c]">Waiting for GPS update</p>
+                )}
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
+    </main>
+  );
+}

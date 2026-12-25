@@ -97,29 +97,29 @@ export default function ManageUsers() {
   return (
     <div className="mx-auto max-w-6xl">
       <header className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Manage users</h1>
-        <p className="mt-1 text-gray-500">
+        <h1 className="text-3xl font-extrabold text-[#183b38]">Manage users</h1>
+        <p className="mt-1 text-sm text-[#607a75]">
           Search TrustGO accounts and manage account availability.
         </p>
       </header>
 
-      <section className="mb-5 grid gap-3 rounded-2xl border border-gray-100 bg-white p-4 sm:grid-cols-3">
-        <label className="text-sm font-medium text-gray-700">
+      <section className="mb-5 grid gap-3 rounded-2xl border border-[#dcece5] bg-white p-4 sm:grid-cols-3">
+        <label className="text-sm font-semibold text-[#315b55]">
           Search name or email
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             maxLength={100}
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
+            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
             placeholder="Search users"
           />
         </label>
-        <label className="text-sm font-medium text-gray-700">
+        <label className="text-sm font-semibold text-[#315b55]">
           Role
           <select
             value={role}
             onChange={(event) => setRole(event.target.value)}
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
+            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
           >
             <option value="all">All roles</option>
             <option value="passenger">Passenger</option>
@@ -127,12 +127,12 @@ export default function ManageUsers() {
             <option value="admin">Admin</option>
           </select>
         </label>
-        <label className="text-sm font-medium text-gray-700">
+        <label className="text-sm font-semibold text-[#315b55]">
           Account status
           <select
             value={active}
             onChange={(event) => setActive(event.target.value)}
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
+            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
           >
             <option value="all">All statuses</option>
             <option value="true">Active</option>

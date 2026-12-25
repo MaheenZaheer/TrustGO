@@ -28,23 +28,34 @@ export default async function AdminLayout({
   }
 
   return (
-    <div className="flex min-h-screen bg-gray-50">
-      <aside className="flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white">
-        <div className="border-b border-gray-200 p-6">
-          <h2 className="text-2xl font-bold text-[#0D7A66]">TrustGO Admin</h2>
+    <div className="min-h-screen bg-[#f7fbf9] text-[#183b38] md:flex">
+      <aside className="flex w-full shrink-0 flex-col border-b border-[#dcece5] bg-white md:w-64 md:border-b-0 md:border-r">
+        <div className="border-b border-[#dcece5] p-6">
+          <Link href="/" className="text-2xl font-extrabold tracking-tight text-[#183b38]">
+            Trust<span className="text-[#078879]">GO</span>
+          </Link>
+          <p className="mt-1 text-xs font-semibold uppercase tracking-wider text-[#078879]">
+            Enterprise Admin
+          </p>
         </div>
-        <nav aria-label="Admin navigation" className="flex-1 space-y-2 p-4">
-          <Link href="/admin" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
+        <nav aria-label="Admin navigation" className="flex flex-1 gap-1 overflow-x-auto p-4 md:flex-col md:space-y-1">
+          <Link href="/admin" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
             Dashboard
           </Link>
-          <Link href="/admin/users" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
+          <Link href="/admin/users" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
             Manage Users
           </Link>
-          <Link href="/admin/drivers" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
+          <Link href="/admin/drivers" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
             Driver Review
           </Link>
-          <Link href="/admin/rides" className="block rounded-lg px-4 py-2 font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900">
+          <Link href="/admin/rides" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
             Ride Records
+          </Link>
+          <Link href="/admin/safety" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
+            Safety & SOS
+          </Link>
+          <Link href="/admin/audit" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
+            Audit Log
           </Link>
         </nav>
       </aside>

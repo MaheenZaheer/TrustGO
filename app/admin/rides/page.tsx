@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { getStatusBadgeClasses, getStatusLabel } from "@/lib/rides";
 
 type AdminRide = {
   id: string;
@@ -72,29 +73,29 @@ export default function AdminRidesPage() {
   return (
     <div className="mx-auto max-w-7xl">
       <header className="mb-6">
-        <h1 className="text-3xl font-bold text-gray-900">Ride records</h1>
-        <p className="mt-1 text-gray-500">
-          Read-only ride history and lifecycle timestamps.
+        <h1 className="text-3xl font-extrabold text-[#183b38]">Ride records</h1>
+        <p className="mt-1 text-sm text-[#607a75]">
+          Read-only ride history, active monitoring, and lifecycle timestamps.
         </p>
       </header>
 
-      <section className="mb-5 grid gap-3 rounded-2xl border border-gray-100 bg-white p-4 sm:grid-cols-2">
-        <label className="text-sm font-medium text-gray-700">
+      <section className="mb-5 grid gap-3 rounded-2xl border border-[#dcece5] bg-white p-4 sm:grid-cols-2">
+        <label className="text-sm font-semibold text-[#315b55]">
           Search ride ID or passenger/driver name or email
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             maxLength={100}
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
+            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
             placeholder="Search ride records"
           />
         </label>
-        <label className="text-sm font-medium text-gray-700">
+        <label className="text-sm font-semibold text-[#315b55]">
           Ride status
           <select
             value={status}
             onChange={(event) => setStatus(event.target.value)}
-            className="mt-1 block w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
+            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
           >
             <option value="all">All statuses</option>
             {STATUSES.map((rideStatus) => (
@@ -124,16 +125,22 @@ export default function AdminRidesPage() {
           rides.map((ride) => (
             <article
               key={ride.id}
-              className="rounded-xl border border-gray-100 bg-white p-5 shadow-sm"
+              className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2 className="break-all font-semibold text-gray-900">
+                  <h2 className="break-all font-bold text-[#183b38]">
                     Ride {ride.id}
                   </h2>
-                  <p className="mt-1 text-sm capitalize text-gray-500">{ride.status}</p>
+                  <span
+                    className={`mt-1 inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold ${getStatusBadgeClasses(
+                      ride.status
+                    )}`}
+                  >
+                    {getStatusLabel(ride.status)}
+                  </span>
                 </div>
-                <p className="font-semibold text-gray-900">
+                <p className="font-extrabold text-[#078879]">
                   PKR {Number(ride.final_fare ?? 0).toLocaleString()}
                 </p>
               </div>

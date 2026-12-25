@@ -59,6 +59,9 @@ export default function PassengerPage() {
 
   const [userId, setUserId] = useState("");
   const [userEmail, setUserEmail] = useState("");
+  const [accountRole, setAccountRole] = useState<string | null>(null);
+  const [accountLoading, setAccountLoading] = useState(true);
+  const [accountError, setAccountError] = useState("");
 
   // Passenger GPS & map locations
   const [currentLocation, setCurrentLocation] = useState<GeoPoint | null>(null);
@@ -88,6 +91,7 @@ export default function PassengerPage() {
   // Route & pricing state
   const [categories, setCategories] = useState<RideCategoryConfig[]>([]);
   const [pricingConfigReady, setPricingConfigReady] = useState(false);
+  const [pricingError, setPricingError] = useState("");
   const [selectedCategoryName, setSelectedCategoryName] =
     useState<string>("Standard");
   const [passengerGender, setPassengerGender] = useState<"" | "female" | "male">("");
@@ -118,6 +122,43 @@ export default function PassengerPage() {
   const [assignedDriversByRide, setAssignedDriversByRide] = useState<
     Record<string, AssignedDriverDetails>
   >({});
+
+  // Journey safety, trusted contacts, & notifications state
+  const [ridePin, setRidePin] = useState<{
+    pinCode: string;
+    verifiedAt: string | null;
+  } | null>(null);
+  const [shareUrl, setShareUrl] = useState("");
+  const [sharingRide, setSharingRide] = useState(false);
+  const [sosBusy, setSosBusy] = useState(false);
+  const [sosNotes, setSosNotes] = useState("");
+  const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
+  const [safetyAlerts, setSafetyAlerts] = useState<
+    Array<{
+      id: string;
+      alert_type: string;
+      severity: string;
+      details: string;
+      created_at: string;
+    }>
+  >([]);
+  const [trustedContacts, setTrustedContacts] = useState<
+    Array<{ id: string; name: string; phone: string; relationship: string }>
+  >([]);
+  const [contactName, setContactName] = useState("");
+  const [contactPhone, setContactPhone] = useState("");
+  const [contactRelation, setContactRelation] = useState("");
+  const [savingContact, setSavingContact] = useState(false);
+  const [notifications, setNotifications] = useState<
+    Array<{
+      id: string;
+      title: string;
+      message: string;
+      type: string;
+      is_read: boolean;
+      created_at: string;
+    }>
+  >([]);
 
   const selectedCategory = useMemo(
     () => findRideCategory(categories, selectedCategoryName) ?? categories[0] ?? null,
@@ -160,14 +201,63 @@ export default function PassengerPage() {
     }
   }, []);
 
+  const loadTrustedContacts = useCallback(async () => {
+    try {
+      const response = await fetch("/api/passenger/trusted-contacts", {
+        cache: "no-store",
+      });
+      const result = await readApiResponse<{
+        contacts: Array<{
+          id: string;
+          name: string;
+          phone: string;
+          relationship: string;
+        }>;
+      }>(response);
+      setTrustedContacts(result.contacts);
+    } catch {
+      // Non-fatal if migration 010 is not yet applied
+    }
+  }, []);
+
+  const loadNotifications = useCallback(async () => {
+    try {
+      const response = await fetch("/api/notifications", { cache: "no-store" });
+      const result = await readApiResponse<{
+        notifications: Array<{
+          id: string;
+          title: string;
+          message: string;
+          type: string;
+          is_read: boolean;
+          created_at: string;
+        }>;
+      }>(response);
+      setNotifications(result.notifications);
+    } catch {
+      // Non-fatal if migration 010 is not yet applied
+    }
+  }, []);
+
   // Load validated fare rates through the server API; no client-side fallback is used.
   const loadFareConfigs = useCallback(async () => {
-    const response = await fetch("/api/rides/config", { cache: "no-store" });
-    const result = await readApiResponse<{
-      categories: RideCategoryConfig[];
-    }>(response);
-    setCategories(result.categories);
-    setPricingConfigReady(true);
+    setPricingError("");
+    try {
+      const response = await fetch("/api/rides/config", { cache: "no-store" });
+      const result = await readApiResponse<{
+        categories: RideCategoryConfig[];
+      }>(response);
+      setCategories(result.categories);
+      setPricingConfigReady(true);
+    } catch (fareErr) {
+      setPricingConfigReady(false);
+      const msg =
+        fareErr instanceof Error
+          ? fareErr.message
+          : "Ride pricing could not be loaded.";
+      setPricingError(msg);
+      throw fareErr;
+    }
   }, []);
 
   // Fetch assigned driver details safely for rides that have a driver_id
@@ -378,35 +468,81 @@ export default function PassengerPage() {
     [reverseGeocode]
   );
 
-  // Initialize authenticated passenger session
+  // Initialize authenticated passenger session and verify persisted role before calling passenger-only APIs
   useEffect(() => {
     let active = true;
 
     async function initialise() {
-      const { data, error: authError } = await supabase.auth.getUser();
-      if (!active) return;
-
-      if (authError || !data.user) {
-        router.replace("/login");
-        return;
-      }
-
-      setUserId(data.user.id);
-      setUserEmail(data.user.email ?? "");
+      setAccountLoading(true);
+      setAccountError("");
       try {
-        await Promise.all([
-          loadPassengerProfile(),
+        const { data, error: authError } = await supabase.auth.getUser();
+        if (!active) return;
+
+        if (authError || !data.user) {
+          router.replace("/login");
+          return;
+        }
+
+        setUserEmail(data.user.email ?? "");
+
+        const meResponse = await fetch("/api/auth/me", { cache: "no-store" });
+        const meResult = await readApiResponse<{
+          profile: {
+            id: string;
+            role: string;
+            gender: string | null;
+            email: string | null;
+          };
+        }>(meResponse);
+        if (!active) return;
+
+        setAccountRole(meResult.profile.role);
+        if (meResult.profile.role !== "passenger") {
+          setRidesLoading(false);
+          return;
+        }
+
+        setUserId(data.user.id);
+        const normalizedGender = meResult.profile.gender?.trim().toLowerCase();
+        if (normalizedGender === "female" || normalizedGender === "male") {
+          setPassengerGender(normalizedGender);
+          setDriverGenderPreference(normalizedGender === "female" ? "either" : "male");
+        } else {
+          setPassengerGender("");
+          setDriverGenderPreference("male");
+        }
+
+        const results = await Promise.allSettled([
           loadFareConfigs(),
           loadPassengerRides(),
+          loadTrustedContacts(),
+          loadNotifications(),
         ]);
-      } catch (initError) {
-        if (active) {
+        if (!active) return;
+
+        const firstFailure = results.find(
+          (res): res is PromiseRejectedResult => res.status === "rejected"
+        );
+        if (firstFailure) {
           setError(
-            initError instanceof Error
-              ? initError.message
-              : "Could not initialize passenger booking."
+            firstFailure.reason instanceof Error
+              ? firstFailure.reason.message
+              : "Some passenger dashboard data could not be loaded."
           );
         }
+      } catch (initError) {
+        if (active) {
+          const messageText =
+            initError instanceof Error
+              ? initError.message
+              : "Could not initialize passenger dashboard.";
+          setAccountError(messageText);
+          setError(messageText);
+          setRidesLoading(false);
+        }
+      } finally {
+        if (active) setAccountLoading(false);
       }
     }
 
@@ -424,15 +560,16 @@ export default function PassengerPage() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [supabase, router, loadPassengerProfile, loadFareConfigs, loadPassengerRides]);
+  }, [supabase, router, loadFareConfigs, loadPassengerRides, loadTrustedContacts, loadNotifications]);
 
-  // Get passenger's current GPS position on mount
+  // Get passenger's current GPS position on mount (only for authorized passengers)
   useEffect(() => {
+    if (accountRole !== "passenger") return;
     const timer = window.setTimeout(() => {
       requestBrowserLocation(false);
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [requestBrowserLocation]);
+  }, [accountRole, requestBrowserLocation]);
 
   // Fetch nearby drivers + subscribe to Realtime driver location updates + periodic refresh
   useEffect(() => {
@@ -537,6 +674,104 @@ export default function PassengerPage() {
       void supabase.removeChannel(channel);
     };
   }, [supabase, userId, loadPassengerRides, loadDriverDetailsForRides]);
+
+  // Load Ride PIN, safety alerts, & share state for active ride + Realtime safety/notifications
+  useEffect(() => {
+    if (!userId) return;
+
+    const notifChannel = supabase
+      .channel(`passenger-notifications-${userId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void loadNotifications();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      void supabase.removeChannel(notifChannel);
+    };
+  }, [supabase, userId, loadNotifications]);
+
+  useEffect(() => {
+    if (!activeRide?.id) {
+      const clearTimer = window.setTimeout(() => {
+        setRidePin(null);
+        setShareUrl("");
+        setSafetyAlerts([]);
+        setSosConfirmedMessage("");
+      }, 0);
+      return () => window.clearTimeout(clearTimer);
+    }
+
+    const activeRideId = activeRide.id;
+    let cancelled = false;
+
+    async function loadActiveSafety() {
+      try {
+        const [pinRes, alertsRes] = await Promise.all([
+          fetch(`/api/rides/pin?rideId=${encodeURIComponent(activeRideId)}`, {
+            cache: "no-store",
+          }),
+          fetch(
+            `/api/safety/monitor?rideId=${encodeURIComponent(activeRideId)}`,
+            { cache: "no-store" }
+          ),
+        ]);
+        if (pinRes.ok) {
+          const pinData = await readApiResponse<{
+            pinCode: string;
+            verifiedAt: string | null;
+          }>(pinRes);
+          if (!cancelled) setRidePin(pinData);
+        }
+        if (alertsRes.ok) {
+          const alertData = await readApiResponse<{
+            alerts: Array<{
+              id: string;
+              alert_type: string;
+              severity: string;
+              details: string;
+              created_at: string;
+            }>;
+          }>(alertsRes);
+          if (!cancelled) setSafetyAlerts(alertData.alerts);
+        }
+      } catch {
+        // Non-fatal if safety tables are not yet migrated
+      }
+    }
+
+    void loadActiveSafety();
+
+    const alertChannel = supabase
+      .channel(`ride-safety-${activeRideId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "safety_alerts",
+          filter: `ride_id=eq.${activeRideId}`,
+        },
+        () => {
+          void loadActiveSafety();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(alertChannel);
+    };
+  }, [supabase, activeRide?.id]);
 
   // Search pickup or destination via OpenStreetMap Nominatim
   async function searchLocation(kind: "pickup" | "destination") {
@@ -869,6 +1104,139 @@ export default function PassengerPage() {
     }
   }
 
+  async function handleTriggerSos() {
+    if (!activeRide) return;
+    setError("");
+    setSosConfirmedMessage("");
+    setSosBusy(true);
+    try {
+      const lat = currentLocation?.lat ?? activeRide.pickup_latitude;
+      const lng = currentLocation?.lng ?? activeRide.pickup_longitude;
+      const response = await fetch("/api/safety/sos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rideId: activeRide.id,
+          lat,
+          lng,
+          notes: sosNotes,
+        }),
+      });
+      const result = await readApiResponse<{
+        confirmed: boolean;
+        notificationDelivered: boolean;
+      }>(response);
+      if (result.confirmed) {
+        setSosConfirmedMessage(
+          result.notificationDelivered
+            ? "SOS alert confirmed and logged for TrustGO safety administrators."
+            : "SOS incident recorded for safety administrators (in-app notification pending)."
+        );
+        setSosNotes("");
+      }
+    } catch (sosError) {
+      setError(
+        sosError instanceof Error
+          ? sosError.message
+          : "SOS could not be recorded. Call emergency services directly."
+      );
+    } finally {
+      setSosBusy(false);
+    }
+  }
+
+  async function handleShareJourney() {
+    if (!activeRide) return;
+    setError("");
+    setSharingRide(true);
+    try {
+      const response = await fetch("/api/rides/share", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: activeRide.id }),
+      });
+      const result = await readApiResponse<{ shareToken: string }>(response);
+      const url = `${window.location.origin}/share/${result.shareToken}`;
+      setShareUrl(url);
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(url);
+      }
+      setMessage("Live journey share link is ready.");
+    } catch (shareError) {
+      setError(
+        shareError instanceof Error
+          ? shareError.message
+          : "Could not create live share link."
+      );
+    } finally {
+      setSharingRide(false);
+    }
+  }
+
+  async function handleAddTrustedContact(e: React.FormEvent) {
+    e.preventDefault();
+    setError("");
+    setSavingContact(true);
+    try {
+      const response = await fetch("/api/passenger/trusted-contacts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: contactName,
+          phone: contactPhone,
+          relationship: contactRelation,
+        }),
+      });
+      await readApiResponse<{ contact: unknown }>(response);
+      setContactName("");
+      setContactPhone("");
+      setContactRelation("");
+      setMessage("Trusted emergency contact saved.");
+      await loadTrustedContacts();
+    } catch (contactError) {
+      setError(
+        contactError instanceof Error
+          ? contactError.message
+          : "Could not save trusted contact."
+      );
+    } finally {
+      setSavingContact(false);
+    }
+  }
+
+  async function handleRemoveTrustedContact(id: string) {
+    setError("");
+    try {
+      const response = await fetch(
+        `/api/passenger/trusted-contacts?id=${encodeURIComponent(id)}`,
+        { method: "DELETE" }
+      );
+      await readApiResponse<{ deletedId: string }>(response);
+      setTrustedContacts((prev) => prev.filter((item) => item.id !== id));
+    } catch (removeError) {
+      setError(
+        removeError instanceof Error
+          ? removeError.message
+          : "Could not remove trusted contact."
+      );
+    }
+  }
+
+  async function handleMarkNotificationsRead() {
+    try {
+      const response = await fetch("/api/notifications", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markAllRead: true }),
+      });
+      if (response.ok) {
+        setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+      }
+    } catch {
+      // Ignore transient errors
+    }
+  }
+
   async function handleLogout() {
     setError("");
     const { error: logoutError } = await supabase.auth.signOut();
@@ -882,6 +1250,63 @@ export default function PassengerPage() {
   const activeDriver = activeRide
     ? assignedDriversByRide[activeRide.id] ?? null
     : null;
+
+  if (accountLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] text-[#183b38]">
+        <p className="text-sm font-semibold text-[#607a75]">
+          Loading Passenger Dashboard...
+        </p>
+      </main>
+    );
+  }
+
+  if (accountRole !== "passenger") {
+    const portalHref =
+      accountRole === "driver"
+        ? "/driver"
+        : accountRole === "admin"
+          ? "/admin"
+          : "/login";
+    const portalLabel =
+      accountRole === "driver"
+        ? "Go to Driver Portal"
+        : accountRole === "admin"
+          ? "Go to Admin Dashboard"
+          : "Back to Login";
+
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] px-4 text-[#183b38]">
+        <div className="w-full max-w-md rounded-2xl border border-[#dcece5] bg-white p-6 text-center shadow-sm">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#078879]">
+            TrustGO Role Protection
+          </p>
+          <h1 className="mt-2 text-xl font-extrabold">
+            Passenger Dashboard Access
+          </h1>
+          <p role="alert" className="mt-2 text-sm leading-6 text-[#607a75]">
+            {accountError ||
+              `Only passenger accounts can book rides here. Your signed-in account is registered as "${accountRole ?? "unknown"}".`}
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-3">
+            <Link
+              href={portalHref}
+              className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#066e62]"
+            >
+              {portalLabel}
+            </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55] hover:bg-[#f2f9f6]"
+            >
+              Log out
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#f7fbf9] text-[#183b38] md:flex">
@@ -1146,6 +1571,105 @@ export default function PassengerPage() {
                 )}
               </div>
             </div>
+
+            {/* Active Ride Safety Toolkit: Ride PIN, Live Sharing, SOS, & Alerts */}
+            <div className="mt-4 grid gap-4 rounded-xl border border-[#dcece5] bg-[#f7fbf9] p-4 md:grid-cols-2">
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde5dc] bg-white p-3">
+                  <div>
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#078879]">
+                      Ride Start PIN
+                    </p>
+                    <p className="text-xs text-[#607a75]">
+                      Share this 4-digit PIN with your driver before starting.
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <span className="font-mono text-2xl font-extrabold tracking-widest text-[#183b38]">
+                      {ridePin ? ridePin.pinCode : "••••"}
+                    </span>
+                    {ridePin?.verifiedAt && (
+                      <p className="text-[11px] font-semibold text-emerald-700">
+                        Verified
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleShareJourney()}
+                    disabled={sharingRide}
+                    className="rounded-xl border border-[#078879] bg-white px-3.5 py-2 text-xs font-bold text-[#078879] transition hover:bg-[#e0f2eb] disabled:opacity-50"
+                  >
+                    {sharingRide ? "Generating link..." : "Share Live Journey"}
+                  </button>
+                  {shareUrl && (
+                    <a
+                      href={shareUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="break-all text-xs font-semibold text-[#078879] underline"
+                    >
+                      {shareUrl}
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-red-700">
+                    Emergency SOS
+                  </p>
+                  <span className="text-[11px] text-red-700">
+                    Notifies TrustGO safety team
+                  </span>
+                </div>
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    value={sosNotes}
+                    onChange={(e) => setSosNotes(e.target.value)}
+                    maxLength={250}
+                    placeholder="Optional emergency details"
+                    className="min-w-0 flex-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-red-500"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleTriggerSos()}
+                    disabled={sosBusy}
+                    className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-red-700 disabled:opacity-50"
+                  >
+                    {sosBusy ? "Sending SOS..." : "SOS Emergency"}
+                  </button>
+                </div>
+                {sosConfirmedMessage && (
+                  <p role="status" className="text-xs font-semibold text-red-800">
+                    {sosConfirmedMessage}
+                  </p>
+                )}
+              </div>
+
+              {safetyAlerts.length > 0 && (
+                <div className="space-y-1.5 md:col-span-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
+                    Journey Safety Alerts
+                  </p>
+                  {safetyAlerts.slice(0, 3).map((alert) => (
+                    <div
+                      key={alert.id}
+                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                    >
+                      <span className="font-bold uppercase">
+                        {alert.alert_type.replace("_", " ")}:
+                      </span>{" "}
+                      {alert.details}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </section>
         )}
 
@@ -1315,9 +1839,19 @@ export default function PassengerPage() {
 
               <div className="grid gap-3 sm:grid-cols-2">
                 {categories.length === 0 && (
-                  <p className="rounded-xl bg-[#f7fbf9] p-4 text-sm text-[#607a75]">
-                    Ride pricing is unavailable until valid fare configuration is loaded.
-                  </p>
+                  <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 sm:col-span-2">
+                    <p className="font-semibold">
+                      {pricingError ||
+                        "Ride pricing is unavailable until valid fare configuration is loaded."}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void loadFareConfigs().catch(() => {})}
+                      className="mt-2 rounded-lg bg-[#078879] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#066e62]"
+                    >
+                      Retry loading fares
+                    </button>
+                  </div>
                 )}
                 {categories.map((option) => {
                   const preview = calculateFareBreakdown(option, distanceKm);
@@ -1720,6 +2254,112 @@ export default function PassengerPage() {
                 )}
               </div>
             </div>
+
+            {/* Trusted Emergency Contacts & Notifications */}
+            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-lg font-bold">Trusted Contacts</h2>
+                  <p className="text-xs text-[#718c85]">
+                    People you can share your live journey link with.
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-xs font-semibold text-[#078879]">
+                  {trustedContacts.length} saved
+                </span>
+              </div>
+
+              <form onSubmit={handleAddTrustedContact} className="grid gap-2 sm:grid-cols-4">
+                <input
+                  value={contactName}
+                  onChange={(e) => setContactName(e.target.value)}
+                  required
+                  maxLength={120}
+                  placeholder="Name"
+                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                />
+                <input
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  required
+                  maxLength={30}
+                  placeholder="Phone (+92...)"
+                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                />
+                <input
+                  value={contactRelation}
+                  onChange={(e) => setContactRelation(e.target.value)}
+                  maxLength={60}
+                  placeholder="Relation (e.g. Sister)"
+                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                />
+                <button
+                  type="submit"
+                  disabled={savingContact}
+                  className="rounded-xl bg-[#078879] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:opacity-50"
+                >
+                  {savingContact ? "Saving..." : "+ Add Contact"}
+                </button>
+              </form>
+
+              {trustedContacts.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                  {trustedContacts.map((contact) => (
+                    <li
+                      key={contact.id}
+                      className="flex items-center justify-between gap-2 rounded-xl bg-[#f7fbf9] px-3 py-2 text-xs"
+                    >
+                      <span>
+                        <span className="font-bold text-[#183b38]">
+                          {contact.name}
+                        </span>{" "}
+                        · {contact.phone}
+                        {contact.relationship ? ` (${contact.relationship})` : ""}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveTrustedContact(contact.id)}
+                        className="font-semibold text-red-600 hover:underline"
+                      >
+                        Remove
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
+            {notifications.length > 0 && (
+              <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h2 className="text-lg font-bold">Notifications</h2>
+                  {notifications.some((n) => !n.is_read) && (
+                    <button
+                      type="button"
+                      onClick={() => void handleMarkNotificationsRead()}
+                      className="text-xs font-semibold text-[#078879] hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  {notifications.slice(0, 5).map((notif) => (
+                    <div
+                      key={notif.id}
+                      className={`rounded-xl border p-3 text-xs ${
+                        notif.is_read
+                          ? "border-[#e3eee9] bg-[#fbfdfc] text-[#607a75]"
+                          : "border-[#b8ddd0] bg-[#e0f2eb]/50 text-[#183b38]"
+                      }`}
+                    >
+                      <p className="font-bold">{notif.title}</p>
+                      <p className="mt-0.5">{notif.message}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
 
             {/* Recent Bookings History Card */}
             <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
