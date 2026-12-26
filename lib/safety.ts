@@ -1,0 +1,103 @@
+import { randomInt } from "node:crypto";
+import { haversineDistanceKm, type GeoPoint } from "./geo";
+
+export const ROUTE_DEVIATION_THRESHOLD_KM = 1.5;
+export const UNUSUAL_STOP_RADIUS_KM = 0.08;
+export const UNUSUAL_STOP_MINUTES = 5;
+
+export function generateRidePin(): string {
+  return String(randomInt(1000, 10000));
+}
+
+export function isValidRidePin(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9]{4}$/.test(value.trim());
+}
+
+/**
+ * Shortest distance in km from a point P to the line segment AB
+ * using equirectangular local projection around A-B.
+ */
+export function distanceToRouteCorridorKm(
+  point: GeoPoint,
+  pickup: GeoPoint,
+  destination: GeoPoint
+): number {
+  const meanLatRad = (((pickup.lat + destination.lat) / 2) * Math.PI) / 180;
+  const kmPerDegLat = 111.32;
+  const kmPerDegLng = 111.32 * Math.cos(meanLatRad);
+
+  const ax = 0;
+  const ay = 0;
+  const bx = (destination.lng - pickup.lng) * kmPerDegLng;
+  const by = (destination.lat - pickup.lat) * kmPerDegLat;
+  const px = (point.lng - pickup.lng) * kmPerDegLng;
+  const py = (point.lat - pickup.lat) * kmPerDegLat;
+
+  const abLenSq = bx * bx + by * by;
+  if (abLenSq <= 1e-9) {
+    return haversineDistanceKm(point.lat, point.lng, pickup.lat, pickup.lng);
+  }
+
+  const t = Math.max(0, Math.min(1, (px * bx + py * by) / abLenSq));
+  const closestX = ax + t * bx;
+  const closestY = ay + t * by;
+  const dx = px - closestX;
+  const dy = py - closestY;
+  return Number(Math.sqrt(dx * dx + dy * dy).toFixed(2));
+}
+
+export function evaluateJourneySafety(params: {
+  current: GeoPoint;
+  pickup: GeoPoint;
+  destination: GeoPoint;
+  recentPoints: Array<{ lat: number; lng: number; created_at: string }>;
+  nowMs?: number;
+}): {
+  routeDeviationKm: number;
+  isRouteDeviation: boolean;
+  isUnusualStop: boolean;
+  stoppedMinutes: number;
+} {
+  const routeDeviationKm = distanceToRouteCorridorKm(
+    params.current,
+    params.pickup,
+    params.destination
+  );
+  const isRouteDeviation = routeDeviationKm > ROUTE_DEVIATION_THRESHOLD_KM;
+
+  const nowMs = params.nowMs ?? Date.now();
+  const cutoffMs = nowMs - UNUSUAL_STOP_MINUTES * 60_000;
+  const pointsInWindow = params.recentPoints.filter((pt) => {
+    const ts = Date.parse(pt.created_at);
+    return Number.isFinite(ts) && ts <= nowMs;
+  });
+
+  let isUnusualStop = false;
+  let stoppedMinutes = 0;
+  if (pointsInWindow.length >= 2) {
+    const oldest = pointsInWindow[pointsInWindow.length - 1];
+    const oldestTs = Date.parse(oldest.created_at);
+    if (oldestTs <= cutoffMs) {
+      const allWithinStopRadius = pointsInWindow.every(
+        (pt) =>
+          haversineDistanceKm(
+            params.current.lat,
+            params.current.lng,
+            pt.lat,
+            pt.lng
+          ) <= UNUSUAL_STOP_RADIUS_KM
+      );
+      if (allWithinStopRadius) {
+        isUnusualStop = true;
+        stoppedMinutes = Math.floor((nowMs - oldestTs) / 60_000);
+      }
+    }
+  }
+
+  return {
+    routeDeviationKm,
+    isRouteDeviation,
+    isUnusualStop,
+    stoppedMinutes,
+  };
+}

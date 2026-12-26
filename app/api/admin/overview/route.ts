@@ -56,6 +56,17 @@ export async function GET(request: Request) {
       );
     }
 
+    const [activeSosResult, unacknowledgedAlertsResult] = await Promise.all([
+      db
+        .from("sos_incidents")
+        .select("id", { count: "exact", head: true })
+        .eq("status", "active"),
+      db
+        .from("safety_alerts")
+        .select("id", { count: "exact", head: true })
+        .eq("acknowledged", false),
+    ]);
+
     return apiSuccess({
       passengers: passengers.count ?? 0,
       drivers: drivers.count ?? 0,
@@ -66,6 +77,10 @@ export async function GET(request: Request) {
       approvedDrivers: approvedDrivers.count ?? 0,
       pendingDriverApplications: pendingDriverApplications.count ?? 0,
       rejectedDriverApplications: rejectedDriverApplications.count ?? 0,
+      activeSosIncidents: activeSosResult.error ? 0 : activeSosResult.count ?? 0,
+      unacknowledgedAlerts: unacknowledgedAlertsResult.error
+        ? 0
+        : unacknowledgedAlertsResult.count ?? 0,
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/admin/overview");

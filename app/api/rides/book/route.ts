@@ -4,11 +4,13 @@ import {
   isRecord,
   requireAddress,
   requireCoordinatePair,
+  requireDriverGenderPreference,
   requirePaymentMethod,
   requireRideCategory,
   requireRouteDistance,
 } from "@/lib/api/validation";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
+import { resolvePassengerDriverPreference } from "@/lib/driver-eligibility";
 import { haversineDistanceKm } from "@/lib/geo";
 import {
   calculateFareBreakdown,
@@ -111,6 +113,37 @@ export async function POST(request: NextRequest) {
     );
     const rideCategory = requireRideCategory(body.rideCategory);
     const paymentMethod = requirePaymentMethod(body.paymentMethod);
+    const requestedPreference =
+      body.driverGenderPreference !== undefined &&
+      body.driverGenderPreference !== null &&
+      body.driverGenderPreference !== ""
+        ? requireDriverGenderPreference(body.driverGenderPreference)
+        : undefined;
+
+    const { data: passengerProfile, error: passengerProfileError } =
+      await supabase
+        .schema("public")
+        .from("users")
+        .select("gender")
+        .eq("id", user.id)
+        .maybeSingle();
+    if (passengerProfileError) {
+      throw new ApiError(
+        "INTERNAL_ERROR",
+        "Your passenger profile could not be verified.",
+        500,
+        passengerProfileError
+      );
+    }
+
+    const resolvedPreference = resolvePassengerDriverPreference(
+      passengerProfile?.gender ?? null,
+      rideCategory,
+      requestedPreference
+    );
+    if (!resolvedPreference.ok) {
+      throw new ApiError("PASSENGER_REQUIRED", resolvedPreference.message, 403);
+    }
 
     const straightLineKm = haversineDistanceKm(
       pickup.lat,
@@ -196,6 +229,7 @@ export async function POST(request: NextRequest) {
         destination_longitude: destination.lng,
         ride_category: fare.rideCategory,
         ride_type: fare.rideType,
+        driver_gender_preference: resolvedPreference.preference,
         distance_km: fare.distanceKm,
         rate_per_km: fare.ratePerKm,
         estimated_duration_minutes: metrics.durationMinutes,

@@ -60,7 +60,32 @@ const transitions = loadTypeScript("lib/api/ride-transitions.ts", {
   "@/lib/pricing": pricing,
 });
 const driverEligibility = loadTypeScript("lib/driver-eligibility.ts");
+const geo = loadTypeScript("lib/geo.ts");
+const safety = loadTypeScript("lib/safety.ts", {
+  "./geo": geo,
+});
+const driverVerification = loadTypeScript("lib/driver-verification.ts");
+const driverVerificationStorage = loadTypeScript(
+  "lib/supabase/driver-verification-storage.ts",
+  {
+    "server-only": {},
+    "@supabase/supabase-js": {
+      createClient: () => {
+        throw new Error("Unit test must not create a live Supabase client.");
+      },
+    },
+    "@/lib/driver-verification": driverVerification,
+  }
+);
 const authRole = loadTypeScript("lib/auth/role.ts");
+
+function loadAuthApi(supabaseServerMock) {
+  return loadTypeScript("lib/api/auth.ts", {
+    "@/lib/supabase/server": supabaseServerMock,
+    "./response": response,
+    "next/server": { connection: async () => {} },
+  });
+}
 
 const validFareRows = [
   ["Standard", 100, 35],
@@ -363,12 +388,9 @@ test("driver API authorizes the authenticated driver's persisted profile only", 
       };
     },
   };
-  const testDriverApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => supabase,
-      createBearerClient: () => supabase,
-    },
-    "./response": response,
+  const testDriverApi = loadAuthApi({
+    createClient: async () => supabase,
+    createBearerClient: () => supabase,
   });
 
   const result = await testDriverApi.requireDriver();
@@ -456,12 +478,9 @@ test("driver API rejects passenger roles and explains missing profiles", async (
         }),
       }),
     };
-    const api = loadTypeScript("lib/api/auth.ts", {
-      "@/lib/supabase/server": {
-        createClient: async () => supabase,
-        createBearerClient: () => supabase,
-      },
-      "./response": response,
+    const api = loadAuthApi({
+      createClient: async () => supabase,
+      createBearerClient: () => supabase,
     });
 
     return api.requireDriver();
@@ -516,14 +535,11 @@ test("supports a valid cookie session and validates a Bearer access token", asyn
   let supabase;
   const cookieSupabase = makeSupabase("passenger");
   supabase = cookieSupabase;
-  const cookieApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => cookieSupabase,
-      createBearerClient: () => {
-        throw new Error("Cookie auth must not create a Bearer client.");
-      },
+  const cookieApi = loadAuthApi({
+    createClient: async () => cookieSupabase,
+    createBearerClient: () => {
+      throw new Error("Cookie auth must not create a Bearer client.");
     },
-    "./response": response,
   });
 
   const cookieContext = await cookieApi.requirePassenger(
@@ -535,17 +551,14 @@ test("supports a valid cookie session and validates a Bearer access token", asyn
   let validatedToken;
   const bearerSupabase = makeSupabase("driver");
   supabase = bearerSupabase;
-  const bearerApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => {
-        throw new Error("Bearer auth must not fall back to cookies.");
-      },
-      createBearerClient: (token) => {
-        validatedToken = token;
-        return bearerSupabase;
-      },
+  const bearerApi = loadAuthApi({
+    createClient: async () => {
+      throw new Error("Bearer auth must not fall back to cookies.");
     },
-    "./response": response,
+    createBearerClient: (token) => {
+      validatedToken = token;
+      return bearerSupabase;
+    },
   });
 
   const bearerContext = await bearerApi.requireDriver(
@@ -580,12 +593,9 @@ test("rejects missing, invalid, expired, and malformed authentication", async ()
         getUser: async () => authResult ?? { data: { user: null }, error: null },
       },
     };
-    return loadTypeScript("lib/api/auth.ts", {
-      "@/lib/supabase/server": {
-        createClient: async () => supabase,
-        createBearerClient: createBearerClient ?? (() => supabase),
-      },
-      "./response": response,
+    return loadAuthApi({
+      createClient: async () => supabase,
+      createBearerClient: createBearerClient ?? (() => supabase),
     });
   };
 
@@ -662,12 +672,9 @@ test("authorizes from the persisted active profile and rejects client role claim
         return builder;
       },
     };
-    return loadTypeScript("lib/api/auth.ts", {
-      "@/lib/supabase/server": {
-        createClient: async () => supabase,
-        createBearerClient: () => supabase,
-      },
-      "./response": response,
+    return loadAuthApi({
+      createClient: async () => supabase,
+      createBearerClient: () => supabase,
     });
   }
 
@@ -731,7 +738,11 @@ test("every admin API requires the persisted admin authorization helper", async 
     ["app/api/admin/drivers/route.ts", "GET"],
     ["app/api/admin/drivers/decision/route.ts", "PATCH"],
     ["app/api/admin/drivers/document-url/route.ts", "GET"],
+    ["app/api/admin/drivers/gender-verification/route.ts", "PATCH"],
     ["app/api/admin/rides/route.ts", "GET"],
+    ["app/api/admin/safety/route.ts", "GET"],
+    ["app/api/admin/safety/route.ts", "PATCH"],
+    ["app/api/admin/audit/route.ts", "GET"],
   ];
 
   for (const [file, method] of adminRoutes) {
@@ -747,6 +758,9 @@ test("every admin API requires the persisted admin authorization helper", async 
           );
         },
       },
+      "@/lib/api/audit": {
+        recordAdminAuditLog: async () => {},
+      },
       "@/lib/api/response": response,
       "@/lib/api/validation": validation,
       "@/lib/driver-verification": {
@@ -758,6 +772,8 @@ test("every admin API requires the persisted admin authorization helper", async 
           data: { signedUrl: "https://storage.example/signed" },
           error: null,
         }),
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
       },
     });
     const request = new Request(`https://trustgo.example/${file}`, {
@@ -801,6 +817,8 @@ test("driver verification APIs reject non-driver access before reading or signin
         createPrivateDriverDocumentSignedUrl: async () => {
           throw new Error("Unauthorized access must not sign documents.");
         },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
         uploadPrivateDriverDocument: async () => {
           throw new Error("Unauthorized access must not upload documents.");
         },
@@ -861,6 +879,8 @@ test("driver document signed URLs require document ownership and are not cacheab
             error: null,
           };
         },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
         uploadPrivateDriverDocument: async () => ({ error: null }),
         removePrivateDriverDocument: async () => ({ error: null }),
       },
@@ -908,6 +928,8 @@ test("driver document upload rejects forged MIME signatures before storage acces
           storageUploadAttempted = true;
           return { error: null };
         },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
         removePrivateDriverDocument: async () => ({ error: null }),
         createPrivateDriverDocumentSignedUrl: async () => ({
           data: { signedUrl: "https://storage.example/private-document" },
@@ -929,6 +951,301 @@ test("driver document upload rejects forged MIME signatures before storage acces
   );
   assert.equal(result.status, 400);
   assert.equal(storageUploadAttempted, false);
+});
+
+test("driver document upload creates an application in driver_verification_applications and records the document", async () => {
+  const queriedTables = [];
+  let insertedApplication;
+  let insertedDocument;
+  let uploadedPath;
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const applicationId = "33333333-3333-4333-8333-333333333333";
+
+  const supabase = {
+    schema: (schemaName) => {
+      assert.equal(schemaName, "public");
+      return supabase;
+    },
+    from: (table) => {
+      queriedTables.push(table);
+      if (table === "vehicles") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { id: vehicleId }, error: null }),
+        };
+        return query;
+      }
+      if (table === "driver_verification_applications") {
+        const filters = [];
+        return {
+          select: () => {
+            const query = {
+              eq: (column, value) => {
+                filters.push([column, value]);
+                return query;
+              },
+              maybeSingle: async () => ({ data: null, error: null }),
+            };
+            return query;
+          },
+          insert: (payload) => {
+            insertedApplication = payload;
+            return {
+              select: () => ({
+                single: async () => ({ data: { id: applicationId }, error: null }),
+              }),
+            };
+          },
+        };
+      }
+      if (table === "driver_verification_documents") {
+        return {
+          insert: (payload) => {
+            insertedDocument = payload;
+            return {
+              select: () => ({
+                single: async () => ({
+                  data: {
+                    id: "44444444-4444-4444-8444-444444444444",
+                    document_type: payload.document_type,
+                    content_type: payload.content_type,
+                    size_bytes: payload.size_bytes,
+                    created_at: "2026-12-25T13:00:00.000Z",
+                  },
+                  error: null,
+                }),
+              }),
+            };
+          },
+        };
+      }
+      throw new Error(`Unexpected table queried: ${table}`);
+    },
+  };
+
+  const route = loadTypeScript(
+    "app/api/driver/verification/documents/route.ts",
+    {
+      "@/lib/api/driver": {
+        requireDriver: async () => ({
+          supabase,
+          user: { id: driverId },
+        }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": {
+        DRIVER_DOCUMENT_BUCKET: "trustgo-driver-verification",
+        DRIVER_DOCUMENT_MAX_SIZE: 10 * 1024 * 1024,
+        DRIVER_DOCUMENT_SIGNED_URL_SECONDS: 60,
+        isDriverDocumentType: (value) => value === "cnic_front",
+      },
+      "@/lib/supabase/driver-verification-storage": {
+        uploadPrivateDriverDocument: async (storagePath) => {
+          uploadedPath = storagePath;
+          return { error: null };
+        },
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
+        removePrivateDriverDocument: async () => ({ error: null }),
+        createPrivateDriverDocumentSignedUrl: async () => ({
+          data: { signedUrl: "https://storage.example/private-document" },
+          error: null,
+        }),
+      },
+    }
+  );
+
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const formData = new FormData();
+  formData.set("vehicleId", vehicleId);
+  formData.set("documentType", "cnic_front");
+  formData.set("file", new File([jpegBytes], "cnic.jpg", { type: "image/jpeg" }));
+
+  const result = await route.POST(
+    new Request("https://trustgo.example/api/driver/verification/documents", {
+      method: "POST",
+      body: formData,
+    })
+  );
+
+  assert.equal(result.status, 201);
+  assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  assert.ok(!queriedTables.includes("driver_verifications"));
+  assert.deepEqual(insertedApplication, {
+    driver_id: driverId,
+    vehicle_id: vehicleId,
+  });
+  assert.ok(uploadedPath.startsWith(`${driverId}/${applicationId}/cnic_front/`));
+  assert.equal(insertedDocument.application_id, applicationId);
+  assert.equal(insertedDocument.driver_id, driverId);
+  assert.equal(insertedDocument.document_type, "cnic_front");
+  assert.equal(insertedDocument.storage_path, uploadedPath);
+  assert.equal(insertedDocument.content_type, "image/jpeg");
+  assert.equal(insertedDocument.size_bytes, jpegBytes.length);
+});
+
+test("private driver storage helper never uses public URLs, rejects traversal paths, and maps errors clearly", async () => {
+  const storageSource = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "lib/supabase/driver-verification-storage.ts"
+    ),
+    "utf8"
+  );
+  assert.doesNotMatch(storageSource, /getPublicUrl/);
+  assert.match(storageSource, /createSignedUrl/);
+
+  const originalUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const originalServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  try {
+    delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    await assert.rejects(
+      driverVerificationStorage.createPrivateDriverDocumentSignedUrl(
+        "driver/application/cnic_front/file.jpg"
+      ),
+      /SUPABASE_SERVICE_ROLE_KEY/
+    );
+    await assert.rejects(
+      driverVerificationStorage.createPrivateDriverDocumentSignedUrl(
+        "../other-driver/file.jpg"
+      ),
+      /Invalid private driver document storage path/
+    );
+  } finally {
+    if (originalUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
+    else process.env.NEXT_PUBLIC_SUPABASE_URL = originalUrl;
+    if (originalServiceKey === undefined)
+      delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = originalServiceKey;
+  }
+
+  assert.equal(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      new Error("Missing required server environment variable(s): SUPABASE_SERVICE_ROLE_KEY"),
+      "fallback"
+    ).status,
+    503
+  );
+  const bucketFailure =
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "Bucket not found", statusCode: "404" },
+      "fallback"
+    );
+  assert.equal(bucketFailure.status, 503);
+  assert.match(bucketFailure.message, /trustgo-driver-verification/);
+
+  const authFailure =
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "Invalid API key", statusCode: "401" },
+      "fallback"
+    );
+  assert.equal(authFailure.status, 503);
+  assert.match(authFailure.message, /SUPABASE_SERVICE_ROLE_KEY/);
+
+  assert.equal(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "mime type image/gif is not supported", statusCode: "400" },
+      "fallback"
+    ).status,
+    400
+  );
+  assert.equal(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      { message: "The object exceeded the maximum allowed size", statusCode: "413" },
+      "fallback"
+    ).status,
+    400
+  );
+  assert.deepEqual(
+    driverVerificationStorage.describeDriverDocumentStorageError(
+      new Error("unexpected internal detail"),
+      "Safe fallback message."
+    ),
+    { status: 500, message: "Safe fallback message." }
+  );
+});
+
+test("driver document upload returns a clear 503 when the private bucket is missing", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const applicationId = "33333333-3333-4333-8333-333333333333";
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "vehicles") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { id: vehicleId }, error: null }),
+        };
+        return query;
+      }
+      if (table === "driver_verification_applications") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({
+            data: { id: applicationId, vehicle_id: vehicleId },
+            error: null,
+          }),
+        };
+        return query;
+      }
+      throw new Error("Document row must not be inserted after upload failure.");
+    },
+  };
+  const route = loadTypeScript(
+    "app/api/driver/verification/documents/route.ts",
+    {
+      "@/lib/api/driver": {
+        requireDriver: async () => ({ supabase, user: { id: driverId } }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-verification": driverVerification,
+      "@/lib/supabase/driver-verification-storage": {
+        uploadPrivateDriverDocument: async () => ({
+          error: { message: "Bucket not found", statusCode: "404" },
+        }),
+        describeDriverDocumentStorageError:
+          driverVerificationStorage.describeDriverDocumentStorageError,
+        removePrivateDriverDocument: async () => ({ error: null }),
+        createPrivateDriverDocumentSignedUrl: async () => ({
+          data: null,
+          error: null,
+        }),
+      },
+    }
+  );
+
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const formData = new FormData();
+    formData.set("vehicleId", vehicleId);
+    formData.set("documentType", "cnic_front");
+    formData.set(
+      "file",
+      new File([new Uint8Array([0xff, 0xd8, 0xff, 0xe0])], "cnic.jpg", {
+        type: "image/jpeg",
+      })
+    );
+    const result = await route.POST(
+      new Request("https://trustgo.example/api/driver/verification/documents", {
+        method: "POST",
+        body: formData,
+      })
+    );
+    assert.equal(result.status, 503);
+    assert.match(result.body.error.message, /trustgo-driver-verification/);
+  } finally {
+    console.error = originalConsoleError;
+  }
 });
 
 test("admin verification decisions require rejection reasons and required documents", async () => {
@@ -966,6 +1283,9 @@ test("admin verification decisions require rejection reasons and required docume
   const route = loadTypeScript("app/api/admin/drivers/decision/route.ts", {
     "@/lib/api/auth": {
       requireAdmin: async () => ({ supabase, user: { id: "admin-id" } }),
+    },
+    "@/lib/api/audit": {
+      recordAdminAuditLog: async () => {},
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
@@ -1109,6 +1429,235 @@ test("admin user listing searches name or email and applies role and active filt
   assert.ok(queryCalls.some((call) => call[0] === "ilike" && call[1] === "email"));
 });
 
+test("admin gender verification updates only gender_verified for drivers with a set gender", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const updates = [];
+  let driverRow = {
+    id: driverId,
+    role: "driver",
+    gender: null,
+    gender_verified: false,
+  };
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "users");
+      let updatePayload;
+      const query = {
+        select: () => query,
+        eq: () => query,
+        update: (payload) => {
+          updatePayload = payload;
+          return query;
+        },
+        maybeSingle: async () => {
+          if (updatePayload) {
+            updates.push(updatePayload);
+            return {
+              data: {
+                id: driverId,
+                full_name: "Aisha Khan",
+                gender: driverRow.gender,
+                gender_verified: updatePayload.gender_verified,
+              },
+              error: null,
+            };
+          }
+          return { data: driverRow, error: null };
+        },
+      };
+      return query;
+    },
+  };
+
+  const route = loadTypeScript(
+    "app/api/admin/drivers/gender-verification/route.ts",
+    {
+      "@/lib/api/auth": {
+        requireAdmin: async () => ({ supabase, user: { id: "admin-id" } }),
+      },
+      "@/lib/api/audit": {
+        recordAdminAuditLog: async () => {},
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+    }
+  );
+
+  const missingGender = await route.PATCH(
+    new Request(
+      "https://trustgo.example/api/admin/drivers/gender-verification",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ driverId, genderVerified: true }),
+      }
+    )
+  );
+  assert.equal(missingGender.status, 409);
+  assert.equal(updates.length, 0);
+
+  driverRow = {
+    id: driverId,
+    role: "driver",
+    gender: "female",
+    gender_verified: false,
+  };
+  const verified = await route.PATCH(
+    new Request(
+      "https://trustgo.example/api/admin/drivers/gender-verification",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ driverId, genderVerified: true }),
+      }
+    )
+  );
+  assert.equal(verified.status, 200);
+  assert.equal(verified.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual(updates, [{ gender_verified: true }]);
+
+  driverRow = {
+    id: driverId,
+    role: "passenger",
+    gender: "female",
+    gender_verified: false,
+  };
+  const nonDriver = await route.PATCH(
+    new Request(
+      "https://trustgo.example/api/admin/drivers/gender-verification",
+      {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ driverId, genderVerified: true }),
+      }
+    )
+  );
+  assert.equal(nonDriver.status, 404);
+});
+
+test("unapproved drivers do not receive pending rides and cannot accept bookings", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+
+  const ridesQuery = (data) => {
+    const query = {
+      select: () => query,
+      eq: () => query,
+      is: () => query,
+      order: () => query,
+      limit: () => query,
+      maybeSingle: async () => ({ data, error: null }),
+      then: (resolve, reject) =>
+        Promise.resolve({ data, error: null }).then(resolve, reject),
+    };
+    return query;
+  };
+
+  const ridesSupabase = {
+    schema: () => ridesSupabase,
+    from: (table) => {
+      if (table === "users") {
+        return ridesQuery({
+          gender: "female",
+          gender_verified: true,
+          accept_male_passengers: false,
+        });
+      }
+      if (table === "driver_verification_applications") {
+        return ridesQuery(null);
+      }
+      if (table === "rides") {
+        return ridesQuery([{ id: rideId, status: "pending" }]);
+      }
+      if (table === "ride_driver_rejections") {
+        return ridesQuery([]);
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async () => ({ data: [{ completed_rides: 0 }], error: null }),
+  };
+
+  const driverRidesRoute = loadTypeScript("app/api/driver/rides/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({
+        supabase: ridesSupabase,
+        user: { id: driverId },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const ridesResult = await driverRidesRoute.GET(
+    new Request("https://trustgo.example/api/driver/rides")
+  );
+  assert.equal(ridesResult.status, 200);
+  assert.deepEqual(ridesResult.body.data.pendingRides, []);
+
+  let rideUpdateAttempted = false;
+  const acceptSupabase = {
+    schema: () => acceptSupabase,
+    from: (table) => {
+      if (table === "rides") {
+        return {
+          ...ridesQuery({ id: rideId, ride_category: "Standard", ride_type: "Standard" }),
+          update: () => {
+            rideUpdateAttempted = true;
+            return ridesQuery(null);
+          },
+        };
+      }
+      if (table === "driver_locations") {
+        return ridesQuery({
+          is_online: true,
+          is_available: true,
+          updated_at: new Date().toISOString(),
+        });
+      }
+      if (table === "vehicles") {
+        return ridesQuery({
+          id: vehicleId,
+          vehicle_type: "Standard",
+          is_verified: true,
+        });
+      }
+      if (table === "driver_verification_applications") {
+        return ridesQuery(null);
+      }
+      if (table === "users") {
+        return ridesQuery({ gender: "female", gender_verified: true });
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const acceptRoute = loadTypeScript("app/api/driver/rides/accept/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({
+        supabase: acceptSupabase,
+        user: { id: driverId },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const acceptResult = await acceptRoute.POST(
+    new Request("https://trustgo.example/api/driver/rides/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, vehicleId }),
+    })
+  );
+  assert.equal(acceptResult.status, 403);
+  assert.equal(acceptResult.body.error.code, "DRIVER_REQUIRED");
+  assert.equal(rideUpdateAttempted, false);
+});
+
 test("admin account status updates only is_active and cannot target the current admin", async () => {
   const updates = [];
   const supabase = {
@@ -1151,6 +1700,9 @@ test("admin account status updates only is_active and cannot target the current 
         supabase,
         user: { id: "11111111-1111-4111-8111-111111111111" },
       }),
+    },
+    "@/lib/api/audit": {
+      recordAdminAuditLog: async () => {},
     },
     "@/lib/api/validation": validation,
     "@/lib/api/response": response,
@@ -1282,12 +1834,9 @@ test("a passenger cannot update a driver profile", async () => {
       return builder;
     },
   };
-  const authApi = loadTypeScript("lib/api/auth.ts", {
-    "@/lib/supabase/server": {
-      createClient: async () => supabase,
-      createBearerClient: () => supabase,
-    },
-    "./response": response,
+  const authApi = loadAuthApi({
+    createClient: async () => supabase,
+    createBearerClient: () => supabase,
   });
   const route = loadTypeScript("app/api/driver/profile/route.ts", {
     "@/lib/api/driver": { requireDriver: authApi.requireDriver },
@@ -1362,7 +1911,7 @@ test("driver verification migration keeps the bucket private and forbids direct 
   );
 });
 
-test("keeps approved nearby-driver RPC argument names aligned with migration 008", () => {
+test("keeps approved nearby-driver RPC argument names aligned with migration 009", () => {
   const routeSource = fs.readFileSync(
     path.resolve(__dirname, "..", "app/api/rides/nearby/route.ts"),
     "utf8"
@@ -1371,7 +1920,7 @@ test("keeps approved nearby-driver RPC argument names aligned with migration 008
     path.resolve(
       __dirname,
       "..",
-      "supabase/migrations/008_driver_verification_workflow.sql"
+      "supabase/migrations/009_gender_aware_matching.sql"
     ),
     "utf8"
   );
@@ -1385,9 +1934,11 @@ test("keeps approved nearby-driver RPC argument names aligned with migration 008
   assert.ok(call);
   assert.ok(signature);
   assert.deepEqual(
-    [...call[1].matchAll(/\b(p_(?:lat|lng|radius_km|ride_category|stale_minutes)):/g)].map(
-      ([, name]) => name
-    ),
+    [
+      ...call[1].matchAll(
+        /\b(p_(?:lat|lng|radius_km|ride_category|stale_minutes|driver_gender_preference)):/g
+      ),
+    ].map(([, name]) => name),
     signature[1]
       .split(",")
       .map((argument) => argument.trim().match(/^(p_[a-z_]+)/)?.[1])
@@ -1427,7 +1978,16 @@ test("booking calculates fare from server fare rows and route distance", async (
   };
   let fetchError;
   const supabase = {
+    schema: () => supabase,
     from(table) {
+      if (table === "users") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { gender: "female" }, error: null }),
+        };
+        return query;
+      }
       if (table === "ride_fare_configs") {
         return {
           select() {
@@ -1466,6 +2026,7 @@ test("booking calculates fare from server fare rows and route distance", async (
     },
     "@/lib/api/validation": validation,
     "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
     "@/lib/geo": {
       haversineDistanceKm: () => 8,
     },
@@ -1556,6 +2117,1326 @@ test("booking calculates fare from server fare rows and route distance", async (
     } finally {
       console.error = originalConsoleError;
     }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("gender-aware matching rules cover all passenger/driver gender combinations and block forged requests", () => {
+  // Female passenger preferences
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Standard", "female"),
+    { ok: true, preference: "female" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Standard", "male"),
+    { ok: true, preference: "male" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Standard", "either"),
+    { ok: true, preference: "either" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Women Driver", undefined),
+    { ok: true, preference: "female" }
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("female", "Women Driver", "male").ok,
+    false
+  );
+
+  // Male passenger restrictions (forged female / either / Women Driver rejected)
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", undefined),
+    { ok: true, preference: "male" }
+  );
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", "male"),
+    { ok: true, preference: "male" }
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", "female").ok,
+    false
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("male", "Standard", "either").ok,
+    false
+  );
+  assert.equal(
+    driverEligibility.resolvePassengerDriverPreference("male", "Women Driver", "female").ok,
+    false
+  );
+
+  // Driver matching matrix:
+  // 1) Women Driver / female preference: only gender-verified female drivers
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "female",
+      rideCategory: "Women Driver",
+      driverGender: "female",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: false,
+    }),
+    true
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "female",
+      rideCategory: "Women Driver",
+      driverGender: "female",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "female",
+      rideCategory: "Standard",
+      driverGender: "male",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+
+  // 2) Male passenger (preference = male): male drivers OR female drivers with opt-in ON
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "male",
+      driverGenderPreference: "male",
+      rideCategory: "Standard",
+      driverGender: "male",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    true
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "male",
+      driverGenderPreference: "male",
+      rideCategory: "Standard",
+      driverGender: "female",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "male",
+      driverGenderPreference: "male",
+      rideCategory: "Standard",
+      driverGender: "female",
+      driverGenderVerified: true,
+      driverAcceptMalePassengers: true,
+    }),
+    true
+  );
+
+  // 3) Female passenger choosing "either": male drivers or verified female drivers
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "either",
+      rideCategory: "Standard",
+      driverGender: "male",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    true
+  );
+  assert.equal(
+    driverEligibility.isDriverGenderMatchForRide({
+      passengerGender: "female",
+      driverGenderPreference: "either",
+      rideCategory: "Standard",
+      driverGender: "female",
+      driverGenderVerified: false,
+      driverAcceptMalePassengers: false,
+    }),
+    false
+  );
+});
+
+test("booking and nearby APIs reject forged female/Women Driver requests from male passengers", async () => {
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "users") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: { gender: "male" }, error: null }),
+        };
+        return query;
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async () => {
+      throw new Error("RPC must not run for forged gender preferences.");
+    },
+  };
+
+  const nearbyRoute = loadTypeScript("app/api/rides/nearby/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({
+        supabase,
+        user: { id: "male-passenger" },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const forgedNearby = await nearbyRoute.GET(
+    new Request(
+      "https://trustgo.example/api/rides/nearby?lat=31.5&lng=74.3&radiusKm=5&rideCategory=Standard&driverGenderPreference=female"
+    )
+  );
+  assert.equal(forgedNearby.status, 403);
+  assert.equal(forgedNearby.body.error.code, "PASSENGER_REQUIRED");
+
+  const bookingRoute = loadTypeScript("app/api/rides/book/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({
+        supabase,
+        user: { id: "male-passenger" },
+      }),
+    },
+    "@/lib/api/validation": validation,
+    "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
+    "@/lib/geo": { haversineDistanceKm: () => 8 },
+    "@/lib/pricing": pricing,
+    "next/server": {},
+  });
+
+  const forgedBooking = await bookingRoute.POST(
+    new Request("https://trustgo.example/api/rides/book", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pickup: { name: "Origin", lat: 31.5, lng: 74.3 },
+        destination: { name: "Destination", lat: 31.6, lng: 74.4 },
+        rideCategory: "Women Driver",
+        paymentMethod: "cash",
+      }),
+    })
+  );
+  assert.equal(forgedBooking.status, 403);
+  assert.equal(forgedBooking.body.error.code, "PASSENGER_REQUIRED");
+});
+
+test("female driver cannot accept male-preference ride when accept_male_passengers is disabled", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+  let updateAttempted = false;
+
+  const query = (data) => {
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      is: () => builder,
+      limit: () => builder,
+      maybeSingle: async () => ({ data, error: null }),
+    };
+    return builder;
+  };
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "rides") {
+        return {
+          ...query({
+            id: rideId,
+            ride_category: "Standard",
+            ride_type: "Standard",
+            driver_gender_preference: "male",
+          }),
+          update: () => {
+            updateAttempted = true;
+            return query(null);
+          },
+        };
+      }
+      if (table === "driver_locations") {
+        return query({
+          is_online: true,
+          is_available: true,
+          updated_at: new Date().toISOString(),
+        });
+      }
+      if (table === "vehicles") {
+        return query({ id: vehicleId, vehicle_type: "Standard", is_verified: true });
+      }
+      if (table === "driver_verification_applications") {
+        return query({ id: "approved-app" });
+      }
+      if (table === "users") {
+        return query({
+          gender: "female",
+          gender_verified: true,
+          accept_male_passengers: false,
+        });
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const acceptRoute = loadTypeScript("app/api/driver/rides/accept/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase, user: { id: driverId } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const result = await acceptRoute.POST(
+    new Request("https://trustgo.example/api/driver/rides/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, vehicleId }),
+    })
+  );
+  assert.equal(result.status, 403);
+  assert.equal(result.body.error.code, "DRIVER_REQUIRED");
+  assert.equal(updateAttempted, false);
+});
+
+test("safety utilities generate 4-digit PINs and detect route deviations and unusual stops", () => {
+  const pin = safety.generateRidePin();
+  assert.equal(safety.isValidRidePin(pin), true);
+  assert.equal(safety.isValidRidePin("123"), false);
+  assert.equal(safety.isValidRidePin("abcd"), false);
+
+  const now = Date.now();
+  const onRoute = safety.evaluateJourneySafety({
+    current: { lat: 31.55, lng: 74.35 },
+    pickup: { lat: 31.5, lng: 74.3 },
+    destination: { lat: 31.6, lng: 74.4 },
+    recentPoints: [
+      { lat: 31.55, lng: 74.35, created_at: new Date(now - 60_000).toISOString() },
+      { lat: 31.52, lng: 74.32, created_at: new Date(now - 2 * 60_000).toISOString() },
+    ],
+    nowMs: now,
+  });
+  assert.equal(onRoute.isRouteDeviation, false);
+  assert.equal(onRoute.isUnusualStop, false);
+
+  const deviatedAndStopped = safety.evaluateJourneySafety({
+    current: { lat: 31.55, lng: 74.45 },
+    pickup: { lat: 31.5, lng: 74.3 },
+    destination: { lat: 31.6, lng: 74.4 },
+    recentPoints: [
+      { lat: 31.55, lng: 74.45, created_at: new Date(now - 60_000).toISOString() },
+      { lat: 31.55, lng: 74.45, created_at: new Date(now - 6 * 60_000).toISOString() },
+    ],
+    nowMs: now,
+  });
+  assert.equal(deviatedAndStopped.isRouteDeviation, true);
+  assert.equal(deviatedAndStopped.isUnusualStop, true);
+  assert.ok(deviatedAndStopped.stoppedMinutes >= 5);
+});
+
+test("driver cannot start an accepted ride without a valid passenger Ride PIN", async () => {
+  const rideId = "11111111-1111-4111-8111-111111111111";
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const passengerId = "33333333-3333-4333-8333-333333333333";
+  let updateAttempted = false;
+  let pinResult = false;
+  const insertedNotifications = [];
+
+  const ridesQuery = (data) => {
+    const q = {
+      select: () => q,
+      eq: () => q,
+      maybeSingle: async () => ({ data, error: null }),
+    };
+    return q;
+  };
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "rides") {
+        return {
+          ...ridesQuery({ id: rideId, status: "accepted" }),
+          update: () => {
+            updateAttempted = true;
+            return ridesQuery({
+              id: rideId,
+              passenger_id: passengerId,
+              driver_id: driverId,
+              status: "ongoing",
+            });
+          },
+        };
+      }
+      if (table === "notifications") {
+        return {
+          insert: async (row) => {
+            insertedNotifications.push(row);
+            return { error: null };
+          },
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async (fn, args) => {
+      assert.equal(fn, "verify_ride_pin");
+      assert.equal(args.p_ride_id, rideId);
+      return { data: pinResult, error: null };
+    },
+  };
+
+  const statusRoute = loadTypeScript("app/api/driver/rides/status/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase, user: { id: driverId } }),
+    },
+    "@/lib/api/ride-transitions": transitions,
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/safety": safety,
+  });
+
+  const missingPin = await statusRoute.PATCH(
+    new Request("https://trustgo.example/api/driver/rides/status", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, status: "ongoing" }),
+    })
+  );
+  assert.equal(missingPin.status, 400);
+  assert.equal(updateAttempted, false);
+
+  const wrongPin = await statusRoute.PATCH(
+    new Request("https://trustgo.example/api/driver/rides/status", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, status: "ongoing", pin: "0000" }),
+    })
+  );
+  assert.equal(wrongPin.status, 403);
+  assert.equal(updateAttempted, false);
+
+  pinResult = true;
+  const validStart = await statusRoute.PATCH(
+    new Request("https://trustgo.example/api/driver/rides/status", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, status: "ongoing", pin: "4821" }),
+    })
+  );
+  assert.equal(validStart.status, 200);
+  assert.equal(updateAttempted, true);
+  assert.equal(insertedNotifications.length, 1);
+  assert.equal(insertedNotifications[0].type, "ride_ongoing");
+});
+
+test("SOS API requires active ride participant and confirms delivery only on DB insert", async () => {
+  const rideId = "11111111-1111-4111-8111-111111111111";
+  const passengerId = "22222222-2222-4222-8222-222222222222";
+  const outsiderId = "33333333-3333-4333-8333-333333333333";
+  let currentUserId = outsiderId;
+  let rideStatus = "ongoing";
+  const recordedIncidents = [];
+  const recordedAlerts = [];
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "rides") {
+        const q = {
+          select: () => q,
+          eq: () => q,
+          maybeSingle: async () => ({
+            data: {
+              id: rideId,
+              passenger_id: passengerId,
+              driver_id: null,
+              status: rideStatus,
+            },
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === "sos_incidents") {
+        return {
+          insert: (payload) => {
+            recordedIncidents.push(payload);
+            return {
+              select: () => ({
+                single: async () => ({
+                  data: { id: "sos-1", ...payload, status: "active", created_at: "2026-12-25T16:00:00Z" },
+                  error: null,
+                }),
+              }),
+            };
+          },
+        };
+      }
+      if (table === "safety_alerts") {
+        return {
+          insert: async (payload) => {
+            recordedAlerts.push(payload);
+            return { error: null };
+          },
+        };
+      }
+      if (table === "notifications") {
+        return {
+          insert: async () => ({ error: null }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const sosRoute = loadTypeScript("app/api/safety/sos/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase,
+        user: { id: currentUserId },
+        profile: { id: currentUserId, role: "passenger", is_active: true },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const outsiderResult = await sosRoute.POST(
+    new Request("https://trustgo.example/api/safety/sos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, lat: 31.5, lng: 74.3 }),
+    })
+  );
+  assert.equal(outsiderResult.status, 404);
+  assert.equal(recordedIncidents.length, 0);
+
+  currentUserId = passengerId;
+  rideStatus = "completed";
+  const completedResult = await sosRoute.POST(
+    new Request("https://trustgo.example/api/safety/sos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, lat: 31.5, lng: 74.3 }),
+    })
+  );
+  assert.equal(completedResult.status, 409);
+
+  rideStatus = "ongoing";
+  const validSos = await sosRoute.POST(
+    new Request("https://trustgo.example/api/safety/sos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, lat: 31.5, lng: 74.3, notes: "Need help" }),
+    })
+  );
+  assert.equal(validSos.status, 201);
+  assert.equal(validSos.body.data.confirmed, true);
+  assert.equal(validSos.body.data.notificationDelivered, true);
+  assert.equal(recordedIncidents.length, 1);
+  assert.equal(recordedAlerts.length, 1);
+  assert.equal(recordedAlerts[0].alert_type, "sos");
+});
+
+test("journey monitor records location points and raises route deviation alerts", async () => {
+  const rideId = "11111111-1111-4111-8111-111111111111";
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const passengerId = "33333333-3333-4333-8333-333333333333";
+  const createdAlerts = [];
+  const createdNotifications = [];
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "rides") {
+        const q = {
+          select: () => q,
+          eq: () => q,
+          maybeSingle: async () => ({
+            data: {
+              id: rideId,
+              passenger_id: passengerId,
+              driver_id: driverId,
+              status: "ongoing",
+              pickup_latitude: 31.5,
+              pickup_longitude: 74.3,
+              destination_latitude: 31.6,
+              destination_longitude: 74.4,
+            },
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === "ride_location_points") {
+        const q = {
+          insert: async () => ({ error: null }),
+          select: () => q,
+          eq: () => q,
+          order: () => q,
+          limit: async () => ({
+            data: [
+              { latitude: 31.55, longitude: 74.45, created_at: new Date().toISOString() },
+            ],
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === "safety_alerts") {
+        return {
+          insert: async (payload) => {
+            createdAlerts.push(payload);
+            return { error: null };
+          },
+        };
+      }
+      if (table === "notifications") {
+        return {
+          insert: async (payload) => {
+            createdNotifications.push(payload);
+            return { error: null };
+          },
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const monitorRoute = loadTypeScript("app/api/safety/monitor/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase,
+        user: { id: driverId },
+        profile: { id: driverId, role: "driver", is_active: true },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/safety": safety,
+  });
+
+  const res = await monitorRoute.POST(
+    new Request("https://trustgo.example/api/safety/monitor", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, lat: 31.55, lng: 74.45 }),
+    })
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.evaluation.isRouteDeviation, true);
+  assert.equal(createdAlerts.length, 1);
+  assert.equal(createdAlerts[0].alert_type, "route_deviation");
+  assert.equal(createdNotifications.length, 1);
+  assert.equal(createdNotifications[0].user_id, passengerId);
+});
+
+test("admin safety PATCH updates SOS incident and records an admin audit entry", async () => {
+  const incidentId = "11111111-1111-4111-8111-111111111111";
+  const adminId = "22222222-2222-4222-8222-222222222222";
+  const auditCalls = [];
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      assert.equal(table, "sos_incidents");
+      const q = {
+        update: () => q,
+        eq: () => q,
+        select: () => q,
+        maybeSingle: async () => ({
+          data: {
+            id: incidentId,
+            status: "resolved",
+            acknowledged_at: null,
+            resolved_at: "2026-12-25T16:10:00Z",
+            resolution_notes: "Confirmed safe with passenger",
+          },
+          error: null,
+        }),
+      };
+      return q;
+    },
+  };
+
+  const adminSafetyRoute = loadTypeScript("app/api/admin/safety/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({ supabase, user: { id: adminId } }),
+    },
+    "@/lib/api/audit": {
+      recordAdminAuditLog: async (_sb, _adminId, action, targetType, targetId, details) => {
+        auditCalls.push({ action, targetType, targetId, details });
+      },
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const res = await adminSafetyRoute.PATCH(
+    new Request("https://trustgo.example/api/admin/safety", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        incidentId,
+        status: "resolved",
+        resolutionNotes: "Confirmed safe with passenger",
+      }),
+    })
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.incident.status, "resolved");
+  assert.deepEqual(auditCalls, [
+    {
+      action: "sos_resolved",
+      targetType: "sos_incident",
+      targetId: incidentId,
+      details: { resolutionNotes: "Confirmed safe with passenger" },
+    },
+  ]);
+});
+
+test("trusted contacts and live journey share APIs validate ownership and tokens", async () => {
+  const passengerId = "11111111-1111-4111-8111-111111111111";
+  const rideId = "22222222-2222-4222-8222-222222222222";
+  const contactId = "33333333-3333-4333-8333-333333333333";
+
+  const contactsSupabase = {
+    schema: () => contactsSupabase,
+    from: (table) => {
+      assert.equal(table, "trusted_contacts");
+      const q = {
+        select: () => q,
+        eq: () => q,
+        order: async () => ({ data: [], error: null }),
+        insert: (payload) => ({
+          select: () => ({
+            single: async () => ({
+              data: { id: contactId, ...payload, created_at: "2026-12-25T16:15:00Z" },
+              error: null,
+            }),
+          }),
+        }),
+        delete: () => q,
+        maybeSingle: async () => ({ data: { id: contactId }, error: null }),
+      };
+      return q;
+    },
+  };
+
+  const contactsRoute = loadTypeScript("app/api/passenger/trusted-contacts/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({
+        supabase: contactsSupabase,
+        user: { id: passengerId },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const badContact = await contactsRoute.POST(
+    new Request("https://trustgo.example/api/passenger/trusted-contacts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "Sister", phone: "123" }),
+    })
+  );
+  assert.equal(badContact.status, 400);
+
+  const createdContact = await contactsRoute.POST(
+    new Request("https://trustgo.example/api/passenger/trusted-contacts", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        name: "Ayesha",
+        phone: "+923001234567",
+        relationship: "Sister",
+      }),
+    })
+  );
+  assert.equal(createdContact.status, 201);
+  assert.equal(createdContact.body.data.contact.name, "Ayesha");
+
+  const shareSupabase = {
+    schema: () => shareSupabase,
+    from: (table) => {
+      assert.equal(table, "rides");
+      const q = {
+        select: () => q,
+        eq: () => q,
+        maybeSingle: async () => ({
+          data: { id: rideId, share_token: null, status: "accepted" },
+          error: null,
+        }),
+        update: (payload) => ({
+          eq: () => ({
+            eq: () => ({
+              select: () => ({
+                single: async () => ({
+                  data: { share_token: payload.share_token },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        }),
+      };
+      return q;
+    },
+  };
+
+  const shareRoute = loadTypeScript("app/api/rides/share/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({
+        supabase: shareSupabase,
+        user: { id: passengerId },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const shareRes = await shareRoute.POST(
+    new Request("https://trustgo.example/api/rides/share", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId }),
+    })
+  );
+  assert.equal(shareRes.status, 200);
+  assert.ok(shareRes.body.data.shareToken.length >= 16);
+
+  const publicShareRoute = loadTypeScript("app/api/share/[token]/route.ts", {
+    "@/lib/supabase/server": {
+      createClient: async () => ({
+        schema: () => ({
+          rpc: async () => ({
+            data: [{ ride_id: rideId, status: "accepted", active_sos: false }],
+            error: null,
+          }),
+        }),
+      }),
+    },
+    "@/lib/api/response": response,
+  });
+
+  const badToken = await publicShareRoute.GET(
+    new Request("https://trustgo.example/api/share/short"),
+    { params: Promise.resolve({ token: "short" }) }
+  );
+  assert.equal(badToken.status, 400);
+
+  const okToken = await publicShareRoute.GET(
+    new Request(`https://trustgo.example/api/share/${shareRes.body.data.shareToken}`),
+    { params: Promise.resolve({ token: shareRes.body.data.shareToken }) }
+  );
+  assert.equal(okToken.status, 200);
+  assert.equal(okToken.body.data.journey.ride_id, rideId);
+});
+
+test("auth/me returns persisted profile role and rides/config reports actionable fare errors", async () => {
+  const userId = "11111111-1111-4111-8111-111111111111";
+  const profileRow = {
+    id: userId,
+    full_name: "Sara Ali",
+    email: "sara@example.com",
+    phone: "+923001112233",
+    role: "passenger",
+    gender: "female",
+    gender_verified: false,
+    is_active: true,
+  };
+  const meSupabase = {
+    schema: () => meSupabase,
+    from: (table) => {
+      assert.equal(table, "users");
+      const q = {
+        select: () => q,
+        eq: () => q,
+        maybeSingle: async () => ({ data: profileRow, error: null }),
+      };
+      return q;
+    },
+  };
+  const meRoute = loadTypeScript("app/api/auth/me/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase: meSupabase,
+        user: { id: userId },
+        profile: { id: userId, role: "passenger", is_active: true },
+      }),
+    },
+    "@/lib/api/response": response,
+  });
+
+  const meRes = await meRoute.GET(new Request("https://trustgo.example/api/auth/me"));
+  assert.equal(meRes.status, 200);
+  assert.equal(meRes.body.data.profile.role, "passenger");
+  assert.equal(meRes.headers.get("Cache-Control"), "private, no-store");
+
+  let fareRows = validFareRows;
+  const configSupabase = {
+    schema: () => configSupabase,
+    from: (table) => {
+      assert.equal(table, "ride_fare_configs");
+      const q = {
+        select: () => q,
+        eq: () => q,
+        order: async () => ({ data: fareRows, error: null }),
+      };
+      return q;
+    },
+  };
+  const configRoute = loadTypeScript("app/api/rides/config/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({ supabase: configSupabase, user: { id: userId } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/pricing": pricing,
+  });
+
+  const validConfigRes = await configRoute.GET(
+    new Request("https://trustgo.example/api/rides/config")
+  );
+  assert.equal(validConfigRes.status, 200);
+  assert.equal(validConfigRes.body.data.categories.length, 4);
+
+  fareRows = [];
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  try {
+    const missingConfigRes = await configRoute.GET(
+      new Request("https://trustgo.example/api/rides/config")
+    );
+    assert.equal(missingConfigRes.status, 503);
+    assert.equal(missingConfigRes.body.error.code, "FARE_CONFIG_INVALID");
+    assert.match(missingConfigRes.body.error.message, /004_reconcile_passenger_fare_config/);
+  } finally {
+    console.error = originalConsoleError;
+  }
+});
+
+test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> PIN -> SOS -> completion", async () => {
+  const passengerId = "11111111-1111-4111-8111-111111111111";
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const adminId = "33333333-3333-4333-8333-333333333333";
+  const vehicleId = "44444444-4444-4444-8444-444444444444";
+  const applicationId = "55555555-5555-4555-8555-555555555555";
+  const rideId = "66666666-6666-4666-8666-666666666666";
+  const incidentId = "77777777-7777-4777-8777-777777777777";
+
+  const dbState = {
+    users: {
+      [passengerId]: { id: passengerId, role: "passenger", gender: "female", gender_verified: false, accept_male_passengers: false, is_active: true },
+      [driverId]: { id: driverId, role: "driver", gender: "female", gender_verified: false, accept_male_passengers: false, is_active: true },
+    },
+    vehicle: { id: vehicleId, driver_id: driverId, vehicle_type: "Standard", is_verified: false },
+    application: null,
+    documents: [],
+    location: null,
+    ride: null,
+    pinCode: null,
+    sos: null,
+    alerts: [],
+    notifications: [],
+  };
+
+  let currentActorId = driverId;
+  let currentActorRole = "driver";
+
+  const makeMockSupabase = () => ({
+    schema: () => makeMockSupabase(),
+    from: (table) => {
+      if (table === "vehicles") {
+        const filters = {};
+        const q = {
+          select: () => q,
+          eq: (c, v) => { filters[c] = v; return q; },
+          limit: () => q,
+          maybeSingle: async () => ({
+            data:
+              dbState.vehicle &&
+              (!Object.hasOwn(filters, "is_verified") || dbState.vehicle.is_verified === filters.is_verified)
+                ? dbState.vehicle
+                : null,
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === "driver_verification_applications") {
+        const filters = {};
+        const q = {
+          select: () => q,
+          eq: (c, v) => { filters[c] = v; return q; },
+          limit: () => q,
+          maybeSingle: async () => ({
+            data:
+              dbState.application &&
+              (!filters.status || dbState.application.status === filters.status)
+                ? dbState.application
+                : null,
+            error: null,
+          }),
+          insert: (payload) => {
+            dbState.application = { id: applicationId, ...payload, status: "pending" };
+            return { select: () => ({ single: async () => ({ data: dbState.application, error: null }) }) };
+          },
+        };
+        return q;
+      }
+      if (table === "driver_verification_documents") {
+        return {
+          select: () => ({ eq: async () => ({ data: dbState.documents, error: null }) }),
+          insert: (payload) => {
+            const doc = { id: `doc-${dbState.documents.length + 1}`, ...payload, created_at: new Date().toISOString() };
+            dbState.documents.push(doc);
+            return { select: () => ({ single: async () => ({ data: doc, error: null }) }) };
+          },
+        };
+      }
+      if (table === "users") {
+        let targetId = currentActorId;
+        let updatePayload = null;
+        const q = {
+          select: () => q,
+          eq: (c, v) => { if (c === "id") targetId = v; return q; },
+          update: (payload) => { updatePayload = payload; return q; },
+          maybeSingle: async () => {
+            if (updatePayload && dbState.users[targetId]) {
+              Object.assign(dbState.users[targetId], updatePayload);
+            }
+            return { data: dbState.users[targetId] ?? null, error: null };
+          },
+        };
+        return q;
+      }
+      if (table === "driver_locations") {
+        const q = {
+          select: () => q,
+          eq: () => q,
+          upsert: (payload) => {
+            dbState.location = payload;
+            return { select: () => ({ single: async () => ({ data: payload, error: null }) }) };
+          },
+          maybeSingle: async () => ({ data: dbState.location, error: null }),
+        };
+        return q;
+      }
+      if (table === "ride_fare_configs") {
+        return { select: () => ({ eq: async () => ({ data: validFareRows, error: null }) }) };
+      }
+      if (table === "rides") {
+        const filters = {};
+        let pendingUpdate = null;
+        const q = {
+          select: () => q,
+          eq: (c, v) => { filters[c] = v; return q; },
+          in: () => q,
+          is: () => q,
+          order: () => q,
+          limit: () => q,
+          insert: (payload) => {
+            dbState.ride = { id: rideId, ...payload };
+            return { select: () => ({ single: async () => ({ data: dbState.ride, error: null }) }) };
+          },
+          update: (payload) => {
+            pendingUpdate = payload;
+            return q;
+          },
+          maybeSingle: async () => {
+            if (!dbState.ride) return { data: null, error: null };
+            if (filters.status && dbState.ride.status !== filters.status) {
+              return { data: null, error: null };
+            }
+            if (filters.driver_id && dbState.ride.driver_id !== filters.driver_id) {
+              return { data: null, error: null };
+            }
+            if (pendingUpdate) {
+              Object.assign(dbState.ride, pendingUpdate);
+            }
+            return { data: dbState.ride, error: null };
+          },
+          then: (resolve) =>
+            resolve({
+              data: dbState.ride ? [dbState.ride] : [],
+              error: null,
+            }),
+        };
+        return q;
+      }
+      if (table === "ride_pins") {
+        const q = {
+          select: () => q,
+          eq: () => q,
+          maybeSingle: async () => ({
+            data: dbState.pinCode ? { pin_code: dbState.pinCode, verified_at: null } : null,
+            error: null,
+          }),
+          insert: (payload) => {
+            dbState.pinCode = payload.pin_code;
+            return {
+              select: () => ({
+                single: async () => ({
+                  data: { pin_code: dbState.pinCode, verified_at: null },
+                  error: null,
+                }),
+              }),
+            };
+          },
+        };
+        return q;
+      }
+      if (table === "ride_location_points") {
+        const q = {
+          insert: async () => ({ error: null }),
+          select: () => q,
+          eq: () => q,
+          order: () => q,
+          limit: async () => ({
+            data: [{ latitude: 31.55, longitude: 74.35, created_at: new Date().toISOString() }],
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === "sos_incidents") {
+        const q = {
+          insert: (payload) => {
+            dbState.sos = { id: incidentId, ...payload, status: "active", created_at: new Date().toISOString() };
+            return { select: () => ({ single: async () => ({ data: dbState.sos, error: null }) }) };
+          },
+          update: (payload) => {
+            Object.assign(dbState.sos, payload);
+            return q;
+          },
+          eq: () => q,
+          select: () => q,
+          maybeSingle: async () => ({ data: dbState.sos, error: null }),
+        };
+        return q;
+      }
+      if (table === "safety_alerts") {
+        return {
+          insert: async (payload) => {
+            dbState.alerts.push(payload);
+            return { error: null };
+          },
+        };
+      }
+      if (table === "notifications") {
+        return {
+          insert: async (payload) => {
+            dbState.notifications.push(payload);
+            return { error: null };
+          },
+        };
+      }
+      if (table === "ride_driver_rejections") {
+        const q = { select: () => q, eq: () => q, then: (resolve) => resolve({ data: [], error: null }) };
+        return q;
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async (fn, args) => {
+      if (fn === "review_driver_verification_application") {
+        dbState.application.status = args.p_decision;
+        if (args.p_decision === "approved") dbState.vehicle.is_verified = true;
+        return { data: dbState.application, error: null };
+      }
+      if (fn === "verify_ride_pin") {
+        return { data: args.p_pin === dbState.pinCode, error: null };
+      }
+      if (fn === "get_driver_earnings_summary") {
+        return { data: [{ completed_rides: 0, paid_rides: 0, total_paid_fares: 0 }], error: null };
+      }
+      throw new Error(`Unexpected RPC: ${fn}`);
+    },
+  });
+
+  const sb = makeMockSupabase();
+  const sharedMocks = {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase: sb,
+        user: { id: currentActorId },
+        profile: { id: currentActorId, role: currentActorRole, is_active: true },
+      }),
+      requireAdmin: async () => ({ supabase: sb, user: { id: adminId } }),
+    },
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase: sb, user: { id: driverId } }),
+    },
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({ supabase: sb, user: { id: passengerId } }),
+    },
+    "@/lib/api/audit": { recordAdminAuditLog: async () => {} },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/api/ride-transitions": transitions,
+    "@/lib/driver-eligibility": driverEligibility,
+    "@/lib/driver-verification": driverVerification,
+    "@/lib/pricing": pricing,
+    "@/lib/safety": safety,
+    "@/lib/geo": geo,
+    "next/server": {},
+    "@/lib/supabase/driver-verification-storage": {
+      uploadPrivateDriverDocument: async () => ({ error: null }),
+      removePrivateDriverDocument: async () => ({ error: null }),
+      createPrivateDriverDocumentSignedUrl: async () => ({ data: { signedUrl: "https://storage.example/doc" }, error: null }),
+      describeDriverDocumentStorageError: driverVerificationStorage.describeDriverDocumentStorageError,
+    },
+  };
+
+  // 1. Driver uploads all 6 required docs and remains pending; cannot go online yet
+  const docsRoute = loadTypeScript("app/api/driver/verification/documents/route.ts", sharedMocks);
+  const locationRoute = loadTypeScript("app/api/driver/location/route.ts", sharedMocks);
+  const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  for (const docType of driverVerification.REQUIRED_DRIVER_DOCUMENT_TYPES) {
+    const fd = new FormData();
+    fd.set("vehicleId", vehicleId);
+    fd.set("documentType", docType);
+    fd.set("file", new File([jpegBytes], `${docType}.jpg`, { type: "image/jpeg" }));
+    const upRes = await docsRoute.POST(new Request("https://trustgo.example/api/driver/verification/documents", { method: "POST", body: fd }));
+    assert.equal(upRes.status, 201);
+  }
+  const blockedOnline = await locationRoute.PUT(
+    new Request("https://trustgo.example/api/driver/location", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ lat: 31.52, lng: 74.35, online: true, available: true }),
+    })
+  );
+  assert.equal(blockedOnline.status, 403);
+
+  // 2. Admin approves driver & verifies gender -> driver goes online
+  const decisionRoute = loadTypeScript("app/api/admin/drivers/decision/route.ts", sharedMocks);
+  const genderRoute = loadTypeScript("app/api/admin/drivers/gender-verification/route.ts", sharedMocks);
+  const approveRes = await decisionRoute.PATCH(
+    new Request("https://trustgo.example/api/admin/drivers/decision", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ applicationId, decision: "approved" }),
+    })
+  );
+  assert.equal(approveRes.status, 200);
+  const genderRes = await genderRoute.PATCH(
+    new Request("https://trustgo.example/api/admin/drivers/gender-verification", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ driverId, genderVerified: true }),
+    })
+  );
+  assert.equal(genderRes.status, 200);
+
+  const onlineRes = await locationRoute.PUT(
+    new Request("https://trustgo.example/api/driver/location", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ lat: 31.52, lng: 74.35, online: true, available: true }),
+    })
+  );
+  assert.equal(onlineRes.status, 200);
+
+  // 3. Passenger books Women Driver ride & gets Ride PIN; driver sees & accepts
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({ code: "Ok", routes: [{ distance: 18000, duration: 900 }] }),
+  });
+  try {
+    const bookRoute = loadTypeScript("app/api/rides/book/route.ts", sharedMocks);
+    const bookRes = await bookRoute.POST(
+      new Request("https://trustgo.example/api/rides/book", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          pickup: { name: "UET Lahore", lat: 31.5, lng: 74.3 },
+          destination: { name: "Gulberg", lat: 31.6, lng: 74.4 },
+          rideCategory: "Women Driver",
+          paymentMethod: "cash",
+        }),
+      })
+    );
+    assert.equal(bookRes.status, 201);
+    assert.equal(bookRes.body.data.booking.final_fare, 730);
+
+    const pinRoute = loadTypeScript("app/api/rides/pin/route.ts", sharedMocks);
+    const pinRes = await pinRoute.GET(new Request(`https://trustgo.example/api/rides/pin?rideId=${rideId}`));
+    assert.equal(pinRes.status, 200);
+    const generatedPin = pinRes.body.data.pinCode;
+
+    const driverRidesRoute = loadTypeScript("app/api/driver/rides/route.ts", sharedMocks);
+    const pendingList = await driverRidesRoute.GET(new Request("https://trustgo.example/api/driver/rides"));
+    assert.equal(pendingList.body.data.pendingRides.length, 1);
+
+    const acceptRoute = loadTypeScript("app/api/driver/rides/accept/route.ts", sharedMocks);
+    const acceptRes = await acceptRoute.POST(
+      new Request("https://trustgo.example/api/driver/rides/accept", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rideId, vehicleId }),
+      })
+    );
+    assert.equal(acceptRes.status, 200);
+
+    // 4. Driver verifies PIN to start -> safety monitor -> SOS -> admin resolves -> complete ride
+    const statusRoute = loadTypeScript("app/api/driver/rides/status/route.ts", sharedMocks);
+    const startRes = await statusRoute.PATCH(
+      new Request("https://trustgo.example/api/driver/rides/status", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rideId, status: "ongoing", pin: generatedPin }),
+      })
+    );
+    assert.equal(startRes.status, 200);
+    assert.equal(startRes.body.data.booking.status, "ongoing");
+
+    currentActorId = passengerId;
+    currentActorRole = "passenger";
+    const sosRoute = loadTypeScript("app/api/safety/sos/route.ts", sharedMocks);
+    const sosRes = await sosRoute.POST(
+      new Request("https://trustgo.example/api/safety/sos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rideId, lat: 31.55, lng: 74.35, notes: "Emergency check" }),
+      })
+    );
+    assert.equal(sosRes.status, 201);
+    assert.equal(sosRes.body.data.confirmed, true);
+
+    const adminSafetyRoute = loadTypeScript("app/api/admin/safety/route.ts", sharedMocks);
+    const resolveRes = await adminSafetyRoute.PATCH(
+      new Request("https://trustgo.example/api/admin/safety", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ incidentId, status: "resolved", resolutionNotes: "Passenger safe" }),
+      })
+    );
+    assert.equal(resolveRes.status, 200);
+
+    const completeRes = await statusRoute.PATCH(
+      new Request("https://trustgo.example/api/driver/rides/status", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rideId, status: "completed" }),
+      })
+    );
+    assert.equal(completeRes.status, 200);
+    assert.equal(completeRes.body.data.booking.status, "completed");
   } finally {
     globalThis.fetch = originalFetch;
   }

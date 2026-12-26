@@ -1,0 +1,197 @@
+import { requireAuthenticatedUser } from "@/lib/api/auth";
+import { apiErrorResponse, ApiError, apiPrivateSuccess } from "@/lib/api/response";
+import {
+  isRecord,
+  requireCoordinatePair,
+  requireUuid,
+} from "@/lib/api/validation";
+import { evaluateJourneySafety } from "@/lib/safety";
+
+export async function GET(request: Request) {
+  try {
+    const { supabase } = await requireAuthenticatedUser(request);
+    const rideId = requireUuid(
+      new URL(request.url).searchParams.get("rideId"),
+      "booking"
+    );
+
+    const { data, error } = await supabase
+      .schema("public")
+      .from("safety_alerts")
+      .select("id, alert_type, severity, latitude, longitude, details, acknowledged, created_at")
+      .eq("ride_id", rideId)
+      .order("created_at", { ascending: false })
+      .limit(25);
+
+    if (error) {
+      throw new ApiError(
+        "INTERNAL_ERROR",
+        "Safety alerts could not be loaded.",
+        500,
+        error
+      );
+    }
+
+    return apiPrivateSuccess({ alerts: data ?? [] });
+  } catch (error) {
+    return apiErrorResponse(error, "GET /api/safety/monitor");
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const { supabase, user } = await requireAuthenticatedUser(request);
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      throw new ApiError("INVALID_REQUEST", "Invalid request body.", 400);
+    }
+    if (!isRecord(body)) {
+      throw new ApiError("INVALID_REQUEST", "Valid location details are required.", 400);
+    }
+
+    const rideId = requireUuid(body.rideId, "booking");
+    const { lat, lng } = requireCoordinatePair(body.lat, body.lng, "journey");
+
+    const { data: ride, error: rideError } = await supabase
+      .schema("public")
+      .from("rides")
+      .select(
+        "id, passenger_id, driver_id, status, pickup_latitude, pickup_longitude, destination_latitude, destination_longitude"
+      )
+      .eq("id", rideId)
+      .maybeSingle();
+
+    if (rideError) {
+      throw new ApiError(
+        "INTERNAL_ERROR",
+        "Journey monitoring could not verify your ride.",
+        500,
+        rideError
+      );
+    }
+    if (
+      !ride ||
+      (ride.passenger_id !== user.id && ride.driver_id !== user.id)
+    ) {
+      throw new ApiError("BOOKING_NOT_FOUND", "Active ride not found.", 404);
+    }
+    if (ride.status !== "ongoing" && ride.status !== "accepted") {
+      throw new ApiError(
+        "BOOKING_CONFLICT",
+        "Journey monitoring is only active for accepted or ongoing rides.",
+        409
+      );
+    }
+
+    const { error: pointError } = await supabase
+      .schema("public")
+      .from("ride_location_points")
+      .insert({
+        ride_id: rideId,
+        recorded_by: user.id,
+        latitude: lat,
+        longitude: lng,
+      });
+
+    if (pointError) {
+      throw new ApiError(
+        "INTERNAL_ERROR",
+        "Location point could not be recorded.",
+        500,
+        pointError
+      );
+    }
+
+    const { data: recentPoints, error: recentError } = await supabase
+      .schema("public")
+      .from("ride_location_points")
+      .select("latitude, longitude, created_at")
+      .eq("ride_id", rideId)
+      .order("created_at", { ascending: false })
+      .limit(20);
+
+    if (recentError) {
+      throw new ApiError(
+        "INTERNAL_ERROR",
+        "Recent journey points could not be evaluated.",
+        500,
+        recentError
+      );
+    }
+
+    const evaluation = evaluateJourneySafety({
+      current: { lat, lng },
+      pickup: { lat: ride.pickup_latitude, lng: ride.pickup_longitude },
+      destination: {
+        lat: ride.destination_latitude,
+        lng: ride.destination_longitude,
+      },
+      recentPoints: (recentPoints ?? []).map((pt) => ({
+        lat: pt.latitude,
+        lng: pt.longitude,
+        created_at: pt.created_at,
+      })),
+    });
+
+    const createdAlerts: Array<{ alert_type: string; details: string }> = [];
+
+    if (ride.status === "ongoing" && evaluation.isRouteDeviation) {
+      const details = `Route deviation detected: ${evaluation.routeDeviationKm} km from expected corridor.`;
+      const { error: devErr } = await supabase
+        .schema("public")
+        .from("safety_alerts")
+        .insert({
+          ride_id: rideId,
+          alert_type: "route_deviation",
+          severity: "warning",
+          latitude: lat,
+          longitude: lng,
+          details,
+        });
+      if (!devErr) {
+        createdAlerts.push({ alert_type: "route_deviation", details });
+        await supabase.schema("public").from("notifications").insert({
+          user_id: ride.passenger_id,
+          ride_id: rideId,
+          type: "route_deviation",
+          title: "Route Deviation Alert",
+          message: details,
+        });
+      }
+    }
+
+    if (ride.status === "ongoing" && evaluation.isUnusualStop) {
+      const details = `Unusual stop detected: stationary for ${evaluation.stoppedMinutes} minutes.`;
+      const { error: stopErr } = await supabase
+        .schema("public")
+        .from("safety_alerts")
+        .insert({
+          ride_id: rideId,
+          alert_type: "unusual_stop",
+          severity: "warning",
+          latitude: lat,
+          longitude: lng,
+          details,
+        });
+      if (!stopErr) {
+        createdAlerts.push({ alert_type: "unusual_stop", details });
+        await supabase.schema("public").from("notifications").insert({
+          user_id: ride.passenger_id,
+          ride_id: rideId,
+          type: "unusual_stop",
+          title: "Unusual Stop Alert",
+          message: details,
+        });
+      }
+    }
+
+    return apiPrivateSuccess({
+      evaluation,
+      createdAlerts,
+    });
+  } catch (error) {
+    return apiErrorResponse(error, "POST /api/safety/monitor");
+  }
+}

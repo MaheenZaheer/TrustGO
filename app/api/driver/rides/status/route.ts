@@ -2,6 +2,7 @@ import { requireDriver } from "@/lib/api/driver";
 import { canDriverTransitionRide } from "@/lib/api/ride-transitions";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
 import { isRecord, requireUuid } from "@/lib/api/validation";
+import { isValidRidePin } from "@/lib/safety";
 import type { RideRecord } from "@/lib/rides";
 import type { RideStatus } from "@/lib/pricing";
 
@@ -60,6 +61,39 @@ export async function PATCH(request: Request) {
       );
     }
 
+    if (current.status === "accepted" && nextStatus === "ongoing") {
+      if (!isValidRidePin(body.pin)) {
+        throw new ApiError(
+          "INVALID_REQUEST",
+          "Enter the passenger's 4-digit Ride PIN to start the ride.",
+          400
+        );
+      }
+
+      const { data: pinVerified, error: pinError } = await supabase
+        .schema("public")
+        .rpc("verify_ride_pin", {
+          p_ride_id: rideId,
+          p_pin: body.pin.trim(),
+        });
+
+      if (pinError) {
+        throw new ApiError(
+          "INTERNAL_ERROR",
+          "Ride PIN verification is temporarily unavailable.",
+          503,
+          pinError
+        );
+      }
+      if (pinVerified !== true) {
+        throw new ApiError(
+          "INVALID_REQUEST",
+          "Incorrect Ride PIN. Ask the passenger for their 4-digit PIN.",
+          403
+        );
+      }
+    }
+
     const { data, error } = await supabase
       .from("rides")
       .update({
@@ -87,6 +121,33 @@ export async function PATCH(request: Request) {
         "This booking changed before the update completed.",
         409
       );
+    }
+
+    const notifTitle =
+      nextStatus === "ongoing"
+        ? "Ride Started"
+        : nextStatus === "completed"
+          ? "Ride Completed"
+          : "Ride Cancelled by Driver";
+    const notifMessage =
+      nextStatus === "ongoing"
+        ? "Your Ride PIN was verified and your journey is now in progress."
+        : nextStatus === "completed"
+          ? "Your TrustGO journey has been marked as completed."
+          : "Your driver cancelled the ride. You can book another ride anytime.";
+
+    const { error: notifError } = await supabase
+      .schema("public")
+      .from("notifications")
+      .insert({
+        user_id: data.passenger_id,
+        ride_id: data.id,
+        type: `ride_${nextStatus}`,
+        title: notifTitle,
+        message: notifMessage,
+      });
+    if (notifError) {
+      console.error("[PATCH /api/driver/rides/status] notification insert failed:", notifError);
     }
 
     return apiSuccess({ booking: data as RideRecord });

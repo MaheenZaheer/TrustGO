@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { unstable_rethrow } from "next/navigation";
+import Link from "next/link";
 
 type Overview = {
   passengers: number;
@@ -13,6 +13,8 @@ type Overview = {
   approvedDrivers: number;
   pendingDriverApplications: number;
   rejectedDriverApplications: number;
+  activeSosIncidents?: number;
+  unacknowledgedAlerts?: number;
 };
 
 export default function AdminDashboard() {
@@ -66,16 +68,34 @@ export default function AdminDashboard() {
         ["Approved drivers", overview.approvedDrivers],
         ["Pending applications", overview.pendingDriverApplications],
         ["Rejected applications", overview.rejectedDriverApplications],
+        ["Active SOS incidents", overview.activeSosIncidents ?? 0],
+        ["Unacknowledged alerts", overview.unacknowledgedAlerts ?? 0],
       ]
     : [];
 
   return (
     <div className="mx-auto max-w-6xl">
-      <header className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900">Dashboard overview</h1>
-        <p className="mt-1 text-gray-500">
-          Current platform activity from TrustGO records.
-        </p>
+      <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-extrabold text-[#183b38]">Dashboard overview</h1>
+          <p className="mt-1 text-sm text-[#607a75]">
+            Current platform activity, driver verification, and safety monitoring.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link
+            href="/admin/safety"
+            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
+          >
+            Safety & SOS ({overview?.activeSosIncidents ?? 0})
+          </Link>
+          <Link
+            href="/admin/drivers"
+            className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62]"
+          >
+            Review Drivers ({overview?.pendingDriverApplications ?? 0})
+          </Link>
+        </div>
       </header>
 
       {error && (
@@ -89,18 +109,30 @@ export default function AdminDashboard() {
           ? Array.from({ length: 9 }, (_, index) => (
               <div
                 key={index}
-                className="h-28 animate-pulse rounded-2xl border border-gray-100 bg-white"
+                className="h-28 animate-pulse rounded-2xl border border-[#dcece5] bg-white"
               />
             ))
-          : metrics.map(([label, value]) => (
-              <article
-                key={label}
-                className="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"
-              >
-                <h2 className="text-sm font-medium text-gray-500">{label}</h2>
-                <p className="mt-3 text-3xl font-bold text-gray-900">{value}</p>
-              </article>
-            ))}
+          : metrics.map(([label, value]) => {
+              const isSosHighlight =
+                label === "Active SOS incidents" && Number(value) > 0;
+              return (
+                <article
+                  key={label}
+                  className={`rounded-2xl border bg-white p-6 shadow-sm ${
+                    isSosHighlight ? "border-red-300 bg-red-50/40" : "border-[#dcece5]"
+                  }`}
+                >
+                  <h2 className="text-sm font-semibold text-[#607a75]">{label}</h2>
+                  <p
+                    className={`mt-3 text-3xl font-extrabold ${
+                      isSosHighlight ? "text-red-700" : "text-[#183b38]"
+                    }`}
+                  >
+                    {value}
+                  </p>
+                </article>
+              );
+            })}
       </section>
 
       {!loading && !error && !metrics.length && (

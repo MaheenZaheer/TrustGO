@@ -1,6 +1,7 @@
 import { requireAdmin } from "@/lib/api/auth";
 import {
   createPrivateDriverDocumentSignedUrl,
+  describeDriverDocumentStorageError,
 } from "@/lib/supabase/driver-verification-storage";
 import { DRIVER_DOCUMENT_SIGNED_URL_SECONDS } from "@/lib/driver-verification";
 import { requireUuid } from "@/lib/api/validation";
@@ -46,18 +47,26 @@ export async function GET(request: Request) {
         document.storage_path
       );
     } catch (storageError) {
+      const failure = describeDriverDocumentStorageError(
+        storageError,
+        "Private document viewing is unavailable."
+      );
       throw new ApiError(
         "INTERNAL_ERROR",
-        "Private document viewing is unavailable.",
-        503,
+        failure.message,
+        failure.status === 500 ? 503 : failure.status,
         storageError
       );
     }
     if (signedResult.error || !signedResult.data) {
+      const failure = describeDriverDocumentStorageError(
+        signedResult.error,
+        "The document could not be opened."
+      );
       throw new ApiError(
         "INTERNAL_ERROR",
-        "The document could not be opened.",
-        500,
+        failure.message,
+        failure.status,
         signedResult.error
       );
     }
