@@ -2,9 +2,18 @@
 
 **Date:** 25 December 2026  
 **Reference:** `TrustGO_Project_Proposal.docx`  
-**Repository State:** Commit `3a5b8ba` + Passenger/Driver/Verification UX fixes, `GET /api/auth/me`, Journey Safety (`010_journey_safety_and_audit.sql`), Admin Safety & Audit logs, Next.js production build fix (`/share/[token]`), and 47 automated tests.
+**Repository State:** Prior work described below plus pending working-tree backend hardening for fare administration, privileged ride booking, PIN protection, and journey sharing.
 
 > **Verification Note:** All automated checks below run against mocked Supabase clients in `tests/backend.test.mjs`. Live end-to-end behavior against a deployed Supabase project has **not** been executed or verified in this environment.
+
+## Current Working-Tree Update
+
+- Added `0000_core_schema.sql` as a fresh-project bootstrap for `users`, `vehicles`, and `rides`.
+- Added `011_secure_booking_and_fare_admin.sql`: authenticated clients can no longer insert rides directly; the booking API uses the server-only service role and a validating database function. Admin fare changes use a bounded, audit-logged RPC.
+- Added an admin fare configuration API and page, and changed fare loading to use persisted active rates.
+- Added `012_pin_share_and_location_hardening.sql`: stores bcrypt-hashed ride PINs, serializes verification attempts with a 5-attempt/15-minute lockout, expires share links after 24 hours with passenger revocation, and limits journey location inserts to the assigned driver.
+- Ride monitoring now evaluates the stored OSRM route geometry and rejects passenger-submitted journey points.
+- These migrations have **not** been applied to a live database. SQL execution, RLS behavior, and live OSRM/Supabase interactions remain unverified.
 
 ---
 
@@ -82,7 +91,12 @@
 | `app/api/rides/config/route.ts` | Added explicit `schema("public")` and actionable fare-config migration diagnostics. |
 | `app/driver/verification/page.tsx` | Redesigned with drag-and-drop upload cards, real upload progress, required/missing badges, replacement flow, and 60s signed URLs. |
 | `app/passenger/rides/page.tsx` | Added persisted role check before calling passenger-only APIs. |
-| `tests/backend.test.mjs` | Fixed `connection()` mock and expanded suite to 47 passing unit/workflow tests covering auth/me, fare config, safety, matching, storage, and admin audit flows. |
+| `supabase/migrations/0000_core_schema.sql` | Added a fresh-project core schema bootstrap for users, vehicles, and rides. |
+| `supabase/migrations/011_secure_booking_and_fare_admin.sql` | Restricted direct ride inserts and added service-role booking and audited admin fare update RPCs. |
+| `supabase/migrations/012_pin_share_and_location_hardening.sql` | Added bcrypt PIN storage/attempt limits, expiring/revocable share links, and assigned-driver-only location inserts. |
+| `app/api/admin/fare-config/route.ts`, `app/admin/fare-config/page.tsx` | Added admin fare read/update API and settings UI. |
+| `app/api/rides/book/route.ts`, `app/api/rides/pin/route.ts`, `app/api/rides/share/route.ts`, `app/api/safety/monitor/route.ts`, `lib/safety.ts` | Routed booking/PIN/share through hardened database operations, used road geometry for deviation checks, and rejected passenger-sourced journey points. |
+| `tests/backend.test.mjs` | Expanded to 52 passing unit/workflow tests covering fare updates, booking RPC boundaries, PIN/share safeguards, and location ownership. |
 
 ---
 
@@ -91,9 +105,11 @@
 | Check | Command | Result | Notes |
 |---|---|---|---|
 | Production Build | `npm run build` | **Passed (0 errors)** | Compiled and generated all 55 routes cleanly with `cacheComponents: true` (after initial `experimental.agentUpgrade` security nudge stop). |
-| Unit / API Tests | `npm test` (`node --test`) | **47 passed, 0 failed** | Uses mocked Supabase clients; covers full mocked workflow end-to-end. |
-| TypeScript | `npx --no-install tsc --noEmit` | **Passed (0 errors)** | Clean across all app and lib files. |
+| Unit / API Tests | `npm test` (`node --test`) | **52 passed, 0 failed** | Uses mocked Supabase clients; includes fare/booking, PIN/share hardening, location ownership, and mocked workflow tests. |
+| TypeScript | `npx next typegen` then `npx --no-install tsc --noEmit` | **Passed (0 errors)** | Route types generated with the installed Next.js CLI before checking. |
 | Linter | `npm run lint` | **Passed (0 errors)** | Clean across all project files. |
+| Production Build | `npm run build` | **Passed with placeholder public Supabase configuration** | Build requires non-empty public Supabase URL/key during prerender; no live credentials were used. |
+| Database integration | Not available | **Not run** | Docker, Supabase CLI, and local PostgreSQL tooling are unavailable; no live credentials were configured. |
 
 ---
 
@@ -112,7 +128,7 @@
 | **NFR1** | Security: least-privilege access to personal and ride data | **Partially completed** | Server RBAC, RLS, private bucket, admin audit log, and safe error responses implemented; API rate limiting and E2EE chat are not implemented. |
 | **NFR2** | Reliability: one active ride per driver; no double acceptance | **Requires live Supabase verification** | Unique index (`idx_rides_one_active_per_driver`) and advisory lock in `005` + API checks implemented; needs live DB verification. |
 | **NFR3** | Usability: responsive layouts and accessible controls | **Partially completed** | Consistent TrustGO responsive Tailwind layouts implemented across portals; formal accessibility/contrast/keyboard audit not yet performed. |
-| **NFR4** | Maintainability: versioned migrations and automated tests | **Partially completed** | 47 unit/workflow tests and migrations `000`–`010` exist; a baseline schema migration (`users`, `vehicles`, `rides` creation) is missing, and integration/E2E tests are pending. |
+| **NFR4** | Maintainability: versioned migrations and automated tests | **Partially completed** | 52 mocked unit/workflow tests and migrations `000`–`012` exist, including a core bootstrap; database integration tests and live migration verification are pending. |
 | **NFR5** | Availability and performance targets | **Not implemented** | Targets not defined or load-tested; public OSRM/Nominatim endpoints are unsuited for production scale. |
 
 ### Other Proposal Deliverables & Controls
@@ -124,7 +140,7 @@
 ---
 
 ## 5. Missing Features & Dependencies
-- **Environment & Live DB Dependencies:** `SUPABASE_SERVICE_ROLE_KEY` must be set in `.env.local`; migrations `000`–`010` must be verified/applied on live Supabase; a **baseline schema migration** is needed to rebuild `users`, `vehicles`, and `rides` from scratch.
+- **Environment & Live DB Dependencies:** `SUPABASE_SERVICE_ROLE_KEY` must be set in `.env.local`; migrations `0000`–`012` must be reviewed against and verified on the target Supabase schema before application. The new core bootstrap is only a fresh-project starting point and does not reconcile arbitrary existing schemas.
 - **External Service Dependencies:** Public OSRM (`router.project-osrm.org`) and Nominatim endpoints are suitable for development only; SMS/WhatsApp/push delivery to external phones requires an external provider (not configured).
 - **Reliability & Security Gaps:** API rate limiting, E2EE chat, live selfie liveness, and payment gateway integration.
 - **Unbuilt Scope:** Mobile apps (React Native + Expo) and explainer video.
@@ -132,8 +148,8 @@
 ---
 
 ## 6. Ordered Development Roadmap
-1. **Live Supabase & Environment Verification:** Configure `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, apply/verify migrations `000`–`010` and private bucket `trustgo-driver-verification` on live Supabase, and verify Auth, booking, matching, safety, and admin flows end-to-end.
-2. **Baseline Schema & Production Hardening:** Add a baseline schema migration (`users`, `vehicles`, `rides`), configure self-hosted/managed OSRM & Nominatim, add API rate limiting, and gate/remove `app/supabase-test/page.tsx`.
+1. **Migration & Live Supabase Verification:** Review the new schema bootstrap and migrations `011`–`012` against the deployed schema, configure required server-only credentials, then test Auth, booking, fare administration, PIN lockout, sharing, and RLS in a non-production project.
+2. **Production Hardening:** Add API rate limiting, reliable notification/outbox delivery, configure managed OSRM & Nominatim, and gate/remove `app/supabase-test/page.tsx`.
 3. **Mobile Platform (React Native + Expo):** Build Passenger and Driver mobile apps reusing existing Bearer-token APIs.
 4. **External Notifications, Payments & E2EE Chat:** Integrate push/SMS notifications for SOS/trusted contacts, payment gateway processing, and MLS-based E2EE chat.
 5. **System Testing, Deployment & Presentation:** Execute full system/UAT/OWASP ASVS testing, production deployment, monitoring setup, and produce the explainer video.

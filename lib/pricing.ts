@@ -132,9 +132,9 @@ export function mergeFareConfigRows(
       row.ride_type !== defaults.rideType ||
       row.pricing_mode !== "dynamic" ||
       !Number.isFinite(baseFare) ||
-      baseFare !== defaults.baseFare ||
+      baseFare < 0 ||
       !Number.isFinite(ratePerKm) ||
-      ratePerKm !== defaults.ratePerKm
+      ratePerKm < 0
     ) {
       throw new Error(
         `The fare configuration for ${defaults.rideCategory} is invalid.`
@@ -145,6 +145,7 @@ export function mergeFareConfigRows(
       ...defaults,
       baseFare,
       ratePerKm,
+      description: row.description ?? defaults.description,
       badge: `PKR ${ratePerKm} / km`,
       sortOrder: row.sort_order ?? defaults.sortOrder,
       icon: CATEGORY_ICONS[defaults.rideCategory],

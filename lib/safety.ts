@@ -46,10 +46,22 @@ export function distanceToRouteCorridorKm(
   return Number(Math.sqrt(dx * dx + dy * dy).toFixed(2));
 }
 
+function distanceToPolylineKm(point: GeoPoint, route: GeoPoint[]): number {
+  let distanceKm = Number.POSITIVE_INFINITY;
+  for (let index = 1; index < route.length; index += 1) {
+    distanceKm = Math.min(
+      distanceKm,
+      distanceToRouteCorridorKm(point, route[index - 1], route[index])
+    );
+  }
+  return distanceKm;
+}
+
 export function evaluateJourneySafety(params: {
   current: GeoPoint;
   pickup: GeoPoint;
   destination: GeoPoint;
+  routeCoordinates?: GeoPoint[];
   recentPoints: Array<{ lat: number; lng: number; created_at: string }>;
   nowMs?: number;
 }): {
@@ -58,11 +70,14 @@ export function evaluateJourneySafety(params: {
   isUnusualStop: boolean;
   stoppedMinutes: number;
 } {
-  const routeDeviationKm = distanceToRouteCorridorKm(
-    params.current,
-    params.pickup,
-    params.destination
-  );
+  const routeDeviationKm =
+    params.routeCoordinates && params.routeCoordinates.length >= 2
+      ? distanceToPolylineKm(params.current, params.routeCoordinates)
+      : distanceToRouteCorridorKm(
+          params.current,
+          params.pickup,
+          params.destination
+        );
   const isRouteDeviation = routeDeviationKm > ROUTE_DEVIATION_THRESHOLD_KM;
 
   const nowMs = params.nowMs ?? Date.now();

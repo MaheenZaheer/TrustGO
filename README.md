@@ -275,7 +275,7 @@ Important existing database entities include:
 - `rides`
 - `ride_fare_configs`
 
-The project also includes database functions, triggers, constraints and Row Level Security policies for ride operations and driver eligibility.
+The project also includes database functions, triggers, constraints and Row Level Security policies for ride operations and driver eligibility. Migrations `0000` through `012` provide the core schema bootstrap, feature schema, booking/fare hardening, and PIN/share/location safeguards.
 
 Additional database structures may be required for:
 
@@ -288,7 +288,9 @@ Additional database structures may be required for:
 - Safety alerts.
 - Journey monitoring.
 
-Any new database structures must be introduced through reviewed migrations.
+Ride booking uses a server-only service-role client to call a restricted database function. The service-role key must never be exposed to browser code.
+
+The core bootstrap is `0000_core_schema.sql`; migrations `011` and `012` contain the latest booking/fare and safety hardening. Review the existing Supabase schema and migration history before applying any migration. Do not apply these files to production without an explicit deployment review and backup.
 
 **Important:** Local migration files and the live Supabase schema must be checked before applying database changes.
 
@@ -375,7 +377,7 @@ NEXT_PUBLIC_SUPABASE_URL=your_supabase_project_url
 NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
 ```
 
-Private driver verification document uploads and short-lived signed URLs also require the **server-only** Supabase service-role key:
+Private driver verification document uploads, short-lived signed URLs, and the restricted ride-booking database operation require the **server-only** Supabase service-role key:
 
 ```env
 SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
@@ -384,6 +386,7 @@ SUPABASE_SERVICE_ROLE_KEY=your_supabase_service_role_key
 - Never prefix `SUPABASE_SERVICE_ROLE_KEY` with `NEXT_PUBLIC_`.
 - Never commit `.env.local`, passwords, API secrets or service-role keys to GitHub.
 - Migration `008_driver_verification_workflow.sql` must be applied in Supabase to create the private `trustgo-driver-verification` bucket, verification tables, and Storage RLS policies.
+- Ride booking and private document operations return a configuration error until this server-only key is configured.
 
 ### Run the Development Server
 
@@ -414,6 +417,7 @@ npm run lint
 Run TypeScript checks:
 
 ```bash
+npx next typegen
 npx --no-install tsc --noEmit
 ```
 
@@ -422,6 +426,8 @@ Build the production application:
 ```bash
 npm run build
 ```
+
+The build requires the public Supabase URL and publishable key to be set in the environment. Build-time placeholder values may validate compilation/prerendering, but do not verify live Supabase behavior.
 
 All checks should pass before important changes are merged.
 
