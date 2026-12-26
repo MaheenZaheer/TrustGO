@@ -23,15 +23,15 @@ export async function GET(request: Request) {
       db.from("rides").select("id", { count: "exact", head: true }).eq("status", "completed"),
       db.from("rides").select("id", { count: "exact", head: true }).eq("status", "cancelled"),
       db
-        .from("driver_verifications")
+        .from("driver_verification_applications")
         .select("id", { count: "exact", head: true })
         .eq("status", "approved"),
       db
-        .from("driver_verifications")
+        .from("driver_verification_applications")
         .select("id", { count: "exact", head: true })
         .eq("status", "pending"),
       db
-        .from("driver_verifications")
+        .from("driver_verification_applications")
         .select("id", { count: "exact", head: true })
         .eq("status", "rejected"),
     ]);

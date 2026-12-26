@@ -11,7 +11,7 @@ export async function GET(request: Request) {
     const [applicationResult, vehiclesResult] = await Promise.all([
       supabase
         .schema("public")
-        .from("driver_verifications")
+        .from("driver_verification_applications")
         .select(
           "id, driver_id, vehicle_id, status, submitted_at, reviewed_at, rejection_reason"
         )
