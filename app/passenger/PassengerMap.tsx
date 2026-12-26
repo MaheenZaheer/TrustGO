@@ -1,18 +1,7 @@
 "use client";
 
 import L from "leaflet";
-import {
-  Circle,
-  MapContainer,
-  Marker,
-  Polyline,
-  Popup,
-  TileLayer,
-  Tooltip,
-  useMap,
-  useMapEvents,
-} from "react-leaflet";
-import { useEffect, useMemo } from "react";
+import { useEffect, useRef } from "react";
 import { formatRelativeTime, type GeoPoint } from "@/lib/geo";
 import type { MapLocation, NearbyDriver } from "@/lib/rides";
 
@@ -88,58 +77,94 @@ function createDriverIcon(isFemale: boolean) {
   });
 }
 
-function MapUpdater({
-  pickup,
-  destination,
-  routeCoordinates,
-}: {
-  pickup: MapLocation;
-  destination: MapLocation | null;
-  routeCoordinates: [number, number][];
-}) {
-  const map = useMap();
-
-  useEffect(() => {
-    if (routeCoordinates.length > 1) {
-      map.fitBounds(routeCoordinates, {
-        padding: [42, 42],
-        maxZoom: 14,
-      });
-    } else if (destination) {
-      map.fitBounds(
-        [
-          [pickup.lat, pickup.lng],
-          [destination.lat, destination.lng],
-        ],
-        { padding: [42, 42], maxZoom: 14 }
-      );
-    } else {
-      map.setView([pickup.lat, pickup.lng], 13);
-    }
-  }, [map, pickup, destination, routeCoordinates]);
-
-  return null;
+function makeEl<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text?: string
+) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 
-function MapClickHandler({
-  mode,
-  onMapSelect,
-}: {
-  mode: MapSelectionMode;
-  onMapSelect?: (
-    kind: "pickup" | "destination",
-    lat: number,
-    lng: number
-  ) => void;
-}) {
-  useMapEvents({
-    click(event) {
-      if (mode === "none" || !onMapSelect) return;
-      onMapSelect(mode, event.latlng.lat, event.latlng.lng);
-    },
-  });
+function buildGpsPopup(currentLocation: GeoPoint) {
+  const wrap = makeEl("div", "space-y-1 text-xs");
+  wrap.append(
+    makeEl("p", "font-bold text-blue-700", "Your current location"),
+    makeEl(
+      "p",
+      "text-gray-600",
+      `${currentLocation.lat.toFixed(5)}, ${currentLocation.lng.toFixed(5)}`
+    )
+  );
+  return wrap;
+}
 
-  return null;
+function buildPlacePopup(
+  title: string,
+  titleClass: string,
+  name: string
+) {
+  const wrap = makeEl("div", "space-y-1 text-xs");
+  wrap.append(
+    makeEl("p", titleClass, title),
+    makeEl("p", "text-gray-700", name)
+  );
+  return wrap;
+}
+
+function buildDriverPopup(driver: NearbyDriver, isFemale: boolean) {
+  const wrap = makeEl(
+    "div",
+    "min-w-[180px] space-y-1.5 text-xs text-[#183b38]"
+  );
+
+  const header = makeEl("div", "flex items-center justify-between gap-2");
+  header.append(makeEl("p", "text-sm font-bold", driver.driver_name));
+  if (isFemale) {
+    header.append(
+      makeEl(
+        "span",
+        "rounded-full bg-[#e0f2eb] px-2 py-0.5 text-[10px] font-semibold text-[#078879]",
+        "Female"
+      )
+    );
+  }
+  wrap.append(header);
+
+  const vehicleType = makeEl("p", "text-gray-700");
+  vehicleType.append(
+    makeEl("span", "font-semibold", "Vehicle type:"),
+    document.createTextNode(` ${driver.vehicle_type || "Standard"}`)
+  );
+  wrap.append(vehicleType);
+
+  const vehicleSummary = [
+    driver.vehicle_color,
+    driver.vehicle_make,
+    driver.vehicle_model,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (vehicleSummary) {
+    wrap.append(makeEl("p", "text-gray-600", vehicleSummary));
+  }
+
+  wrap.append(
+    makeEl(
+      "p",
+      "font-semibold text-[#078879]",
+      `Estimated distance: ${driver.distance_km.toFixed(2)} km away`
+    ),
+    makeEl(
+      "p",
+      "text-[11px] text-gray-400",
+      `GPS updated ${formatRelativeTime(driver.updated_at)}`
+    )
+  );
+
+  return wrap;
 }
 
 export default function PassengerMap({
@@ -153,161 +178,176 @@ export default function PassengerMap({
   mapSelectionMode = "none",
   onMapSelect,
 }: PassengerMapProps) {
-  const passengerGpsIcon = useMemo(
-    () => createPinIcon("YOU", "#2563eb", "rgba(37,99,235,0.28)", 32),
-    []
-  );
-  const pickupIcon = useMemo(
-    () => createPinIcon("P", "#078879", "rgba(7,136,121,0.25)", 34),
-    []
-  );
-  const destinationIcon = useMemo(
-    () => createPinIcon("D", "#e11d48", "rgba(225,29,72,0.25)", 34),
-    []
-  );
-  const femaleDriverIcon = useMemo(() => createDriverIcon(true), []);
-  const standardDriverIcon = useMemo(() => createDriverIcon(false), []);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const mapRef = useRef<L.Map | null>(null);
+  const layersRef = useRef<L.LayerGroup | null>(null);
+  const initialCenterRef = useRef<[number, number]>([pickup.lat, pickup.lng]);
+  const clickStateRef = useRef<{
+    mode: MapSelectionMode;
+    onMapSelect?: PassengerMapProps["onMapSelect"];
+  }>({ mode: mapSelectionMode, onMapSelect });
+
+  useEffect(() => {
+    clickStateRef.current = { mode: mapSelectionMode, onMapSelect };
+  }, [mapSelectionMode, onMapSelect]);
+
+  // Create the Leaflet map only in the browser, after the container div exists.
+  // The cleanup removes the map, so a React Strict Mode or HMR remount starts clean.
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const map = L.map(container, {
+      center: initialCenterRef.current,
+      zoom: 13,
+      scrollWheelZoom: true,
+    });
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(map);
+
+    const layers = L.layerGroup().addTo(map);
+
+    map.on("click", (event: L.LeafletMouseEvent) => {
+      const { mode, onMapSelect: select } = clickStateRef.current;
+      if (mode === "none" || !select) return;
+      select(mode, event.latlng.lat, event.latlng.lng);
+    });
+
+    mapRef.current = map;
+    layersRef.current = layers;
+
+    return () => {
+      map.stop();
+      map.closePopup();
+      layers.clearLayers();
+      map.off();
+      map.remove();
+      mapRef.current = null;
+      layersRef.current = null;
+    };
+  }, []);
+
+  // Draw the GPS point, pickup, destination, drivers, search radius, and route.
+  useEffect(() => {
+    const map = mapRef.current;
+    const layers = layersRef.current;
+    if (!map || !layers || !containerRef.current?.isConnected) return;
+    map.closePopup();
+    layers.clearLayers();
+
+    L.circle([driverSearchCenter.lat, driverSearchCenter.lng], {
+      radius: searchRadiusKm * 1000,
+      color: "#078879",
+      fillColor: "#078879",
+      fillOpacity: 0.05,
+      weight: 1.5,
+      dashArray: "6 6",
+    }).addTo(layers);
+
+    if (currentLocation) {
+      L.marker([currentLocation.lat, currentLocation.lng], {
+        icon: createPinIcon("YOU", "#2563eb", "rgba(37,99,235,0.28)", 32),
+      })
+        .bindTooltip("Your current GPS location", {
+          direction: "top",
+          offset: [0, -14],
+        })
+        .bindPopup(buildGpsPopup(currentLocation))
+        .addTo(layers);
+    }
+
+    L.marker([pickup.lat, pickup.lng], {
+      icon: createPinIcon("P", "#078879", "rgba(7,136,121,0.25)", 34),
+    })
+      .bindTooltip(`Pickup: ${pickup.name}`, {
+        direction: "top",
+        offset: [0, -14],
+      })
+      .bindPopup(buildPlacePopup("Pickup Location", "font-bold text-[#078879]", pickup.name))
+      .addTo(layers);
+
+    if (destination) {
+      L.marker([destination.lat, destination.lng], {
+        icon: createPinIcon("D", "#e11d48", "rgba(225,29,72,0.25)", 34),
+      })
+        .bindTooltip(`Destination: ${destination.name}`, {
+          direction: "top",
+          offset: [0, -14],
+        })
+        .bindPopup(
+          buildPlacePopup("Destination", "font-bold text-rose-600", destination.name)
+        )
+        .addTo(layers);
+    }
+
+    const femaleDriverIcon = createDriverIcon(true);
+    const standardDriverIcon = createDriverIcon(false);
+
+    for (const driver of nearbyDrivers) {
+      const isFemale = driver.driver_gender?.toLowerCase() === "female";
+      L.marker([driver.latitude, driver.longitude], {
+        icon: isFemale ? femaleDriverIcon : standardDriverIcon,
+      })
+        .bindTooltip(`${driver.driver_name} • ${driver.distance_km} km away`, {
+          direction: "top",
+          offset: [0, -16],
+        })
+        .bindPopup(buildDriverPopup(driver, isFemale))
+        .addTo(layers);
+    }
+
+    if (routeCoordinates.length > 1) {
+      L.polyline(routeCoordinates, {
+        color: "#078879",
+        weight: 5,
+        opacity: 0.9,
+      }).addTo(layers);
+    }
+  }, [
+    currentLocation,
+    pickup,
+    destination,
+    routeCoordinates,
+    nearbyDrivers,
+    driverSearchCenter,
+    searchRadiusKm,
+  ]);
+
+  // Keep the view fitted to the route or pickup/destination.
+  // Animate is false: Leaflet's animated view change schedules a frame that
+  // map.remove() cannot cancel, and that frame reads a removed map pane.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !containerRef.current?.isConnected) return;
+
+    if (routeCoordinates.length > 1) {
+      map.fitBounds(routeCoordinates, {
+        padding: [42, 42],
+        maxZoom: 14,
+        animate: false,
+      });
+    } else if (destination) {
+      map.fitBounds(
+        [
+          [pickup.lat, pickup.lng],
+          [destination.lat, destination.lng],
+        ],
+        { padding: [42, 42], maxZoom: 14, animate: false }
+      );
+    } else {
+      map.setView([pickup.lat, pickup.lng], 13, { animate: false });
+    }
+  }, [pickup, destination, routeCoordinates]);
 
   return (
-    <MapContainer
-      center={[pickup.lat, pickup.lng]}
-      zoom={13}
-      scrollWheelZoom
+    <div
+      ref={containerRef}
       className={`h-full min-h-[380px] w-full ${
         mapSelectionMode !== "none" ? "cursor-crosshair" : ""
       }`}
-    >
-      <TileLayer
-        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-      />
-
-      <MapUpdater
-        pickup={pickup}
-        destination={destination}
-        routeCoordinates={routeCoordinates}
-      />
-
-      <MapClickHandler mode={mapSelectionMode} onMapSelect={onMapSelect} />
-
-      <Circle
-        center={[driverSearchCenter.lat, driverSearchCenter.lng]}
-        radius={searchRadiusKm * 1000}
-        pathOptions={{
-          color: "#078879",
-          fillColor: "#078879",
-          fillOpacity: 0.05,
-          weight: 1.5,
-          dashArray: "6 6",
-        }}
-      />
-
-      {currentLocation && (
-        <Marker
-          position={[currentLocation.lat, currentLocation.lng]}
-          icon={passengerGpsIcon}
-        >
-          <Tooltip direction="top" offset={[0, -14]}>
-            Your current GPS location
-          </Tooltip>
-          <Popup>
-            <div className="space-y-1 text-xs">
-              <p className="font-bold text-blue-700">Your current location</p>
-              <p className="text-gray-600">
-                {currentLocation.lat.toFixed(5)}, {currentLocation.lng.toFixed(5)}
-              </p>
-            </div>
-          </Popup>
-        </Marker>
-      )}
-
-      <Marker position={[pickup.lat, pickup.lng]} icon={pickupIcon}>
-        <Tooltip direction="top" offset={[0, -14]}>
-          Pickup: {pickup.name}
-        </Tooltip>
-        <Popup>
-          <div className="space-y-1 text-xs">
-            <p className="font-bold text-[#078879]">Pickup Location</p>
-            <p className="text-gray-700">{pickup.name}</p>
-          </div>
-        </Popup>
-      </Marker>
-
-      {destination && (
-        <Marker
-          position={[destination.lat, destination.lng]}
-          icon={destinationIcon}
-        >
-          <Tooltip direction="top" offset={[0, -14]}>
-            Destination: {destination.name}
-          </Tooltip>
-          <Popup>
-            <div className="space-y-1 text-xs">
-              <p className="font-bold text-rose-600">Destination</p>
-              <p className="text-gray-700">{destination.name}</p>
-            </div>
-          </Popup>
-        </Marker>
-      )}
-
-      {nearbyDrivers.map((driver) => {
-        const isFemale = driver.driver_gender?.toLowerCase() === "female";
-        const vehicleSummary = [
-          driver.vehicle_color,
-          driver.vehicle_make,
-          driver.vehicle_model,
-        ]
-          .filter(Boolean)
-          .join(" ");
-
-        return (
-          <Marker
-            key={driver.driver_id}
-            position={[driver.latitude, driver.longitude]}
-            icon={isFemale ? femaleDriverIcon : standardDriverIcon}
-          >
-            <Tooltip direction="top" offset={[0, -16]}>
-              {driver.driver_name} • {driver.distance_km} km away
-            </Tooltip>
-            <Popup>
-              <div className="min-w-[180px] space-y-1.5 text-xs text-[#183b38]">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-bold">{driver.driver_name}</p>
-                  {isFemale && (
-                    <span className="rounded-full bg-[#e0f2eb] px-2 py-0.5 text-[10px] font-semibold text-[#078879]">
-                      Female
-                    </span>
-                  )}
-                </div>
-                <p className="text-gray-700">
-                  <span className="font-semibold">Vehicle type:</span>{" "}
-                  {driver.vehicle_type || "Standard"}
-                </p>
-                {vehicleSummary && (
-                  <p className="text-gray-600">{vehicleSummary}</p>
-                )}
-                <p className="font-semibold text-[#078879]">
-                  Estimated distance: {driver.distance_km.toFixed(2)} km away
-                </p>
-                <p className="text-[11px] text-gray-400">
-                  GPS updated {formatRelativeTime(driver.updated_at)}
-                </p>
-              </div>
-            </Popup>
-          </Marker>
-        );
-      })}
-
-      {routeCoordinates.length > 1 && (
-        <Polyline
-          positions={routeCoordinates}
-          pathOptions={{
-            color: "#078879",
-            weight: 5,
-            opacity: 0.9,
-          }}
-        />
-      )}
-    </MapContainer>
+    />
   );
 }

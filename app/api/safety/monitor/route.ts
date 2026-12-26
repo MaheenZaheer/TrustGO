@@ -53,7 +53,7 @@ export async function GET(request: Request) {
     const { data, error } = await supabase
       .schema("public")
       .from("safety_alerts")
-      .select("id, alert_type, severity, latitude, longitude, details, acknowledged, created_at")
+      .select("id, alert_type, severity, details, acknowledged_by, acknowledged_at, created_at")
       .eq("ride_id", rideId)
       .order("created_at", { ascending: false })
       .limit(25);
@@ -67,7 +67,20 @@ export async function GET(request: Request) {
       );
     }
 
-    return apiPrivateSuccess({ alerts: data ?? [] });
+    const alerts = ((data ?? []) as Array<{
+      id: string;
+      alert_type: string;
+      severity: string;
+      details: string;
+      acknowledged_by: string | null;
+      acknowledged_at: string | null;
+      created_at: string;
+    }>).map((row) => ({
+      ...row,
+      acknowledged: row.acknowledged_at !== null,
+    }));
+
+    return apiPrivateSuccess({ alerts });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/safety/monitor");
   }
@@ -180,7 +193,7 @@ export async function POST(request: Request) {
 
     const createdAlerts: Array<{ alert_type: string; details: string }> = [];
 
-    // safety_alerts has no resolved status. An unacknowledged alert is still open.
+    // safety_alerts has no acknowledged boolean. A null acknowledged_at is still open.
     async function hasOpenAlert(alertType: "route_deviation" | "unusual_stop") {
       const { data: openAlert, error: openAlertError } = await supabase
         .schema("public")
@@ -188,7 +201,7 @@ export async function POST(request: Request) {
         .select("id")
         .eq("ride_id", rideId)
         .eq("alert_type", alertType)
-        .eq("acknowledged", false)
+        .is("acknowledged_at", null)
         .limit(1)
         .maybeSingle();
       if (openAlertError) {
@@ -212,8 +225,6 @@ export async function POST(request: Request) {
             ride_id: rideId,
             alert_type: "route_deviation",
             severity: "warning",
-            latitude: lat,
-            longitude: lng,
             details,
           });
         if (!devErr) {
@@ -239,8 +250,6 @@ export async function POST(request: Request) {
             ride_id: rideId,
             alert_type: "unusual_stop",
             severity: "warning",
-            latitude: lat,
-            longitude: lng,
             details,
           });
         if (!stopErr) {

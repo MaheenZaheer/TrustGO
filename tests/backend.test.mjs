@@ -2877,6 +2877,7 @@ test("journey monitor records location points and raises route deviation alerts"
         const readQuery = {
           select: () => readQuery,
           eq: () => readQuery,
+          is: () => readQuery,
           limit: () => readQuery,
           maybeSingle: async () => ({ data: null, error: null }),
         };
@@ -2997,6 +2998,10 @@ test("journey monitor does not repeat an open route deviation alert but allows a
             criteria[column] = value;
             return readQuery;
           },
+          is: (column, value) => {
+            criteria[column] = value;
+            return readQuery;
+          },
           limit: () => readQuery,
           maybeSingle: async () => {
             const match = storedAlerts.find((alert) =>
@@ -3005,7 +3010,7 @@ test("journey monitor does not repeat an open route deviation alert but allows a
             return { data: match ? { id: match.id } : null, error: null };
           },
           insert: async (payload) => {
-            storedAlerts.push({ id: `alert-${storedAlerts.length + 1}`, acknowledged: false, ...payload });
+            storedAlerts.push({ id: `alert-${storedAlerts.length + 1}`, acknowledged_at: null, ...payload });
             return { error: null };
           },
         };
@@ -3055,17 +3060,17 @@ test("journey monitor does not repeat an open route deviation alert but allows a
   assert.equal(secondRes.body.data.createdAlerts.length, 0);
   assert.equal(storedAlerts.length, 1);
   assert.equal(storedAlerts[0].alert_type, "route_deviation");
-  assert.equal(storedAlerts[0].acknowledged, false);
+  assert.equal(storedAlerts[0].acknowledged_at, null);
   assert.equal(createdNotifications.length, 1);
 
   // Admin acknowledges the alert, then a new ping raises a new alert.
-  storedAlerts[0].acknowledged = true;
+  storedAlerts[0].acknowledged_at = new Date().toISOString();
   const thirdRes = await sendPing(31.57, 74.82);
   assert.equal(thirdRes.status, 200);
   assert.equal(thirdRes.body.data.createdAlerts.length, 1);
   assert.equal(storedAlerts.length, 2);
   assert.equal(storedAlerts[1].alert_type, "route_deviation");
-  assert.equal(storedAlerts[1].acknowledged, false);
+  assert.equal(storedAlerts[1].acknowledged_at, null);
   assert.equal(createdNotifications.length, 2);
 });
 

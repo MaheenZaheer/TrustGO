@@ -2,13 +2,32 @@ import { requirePassenger } from "@/lib/api/passenger";
 import { apiErrorResponse, ApiError, apiPrivateSuccess } from "@/lib/api/response";
 import { isRecord, requireUuid } from "@/lib/api/validation";
 
+type TrustedContactRow = {
+  id: string;
+  full_name: string;
+  phone: string;
+  relationship: string | null;
+  created_at: string;
+};
+
+// The page uses `name`; the live trusted_contacts table stores it in `full_name`.
+function mapTrustedContact(row: TrustedContactRow) {
+  return {
+    id: row.id,
+    name: row.full_name,
+    phone: row.phone,
+    relationship: row.relationship ?? "",
+    created_at: row.created_at,
+  };
+}
+
 export async function GET(request: Request) {
   try {
     const { supabase, user } = await requirePassenger(request);
     const { data, error } = await supabase
       .schema("public")
       .from("trusted_contacts")
-      .select("id, name, phone, relationship, created_at")
+      .select("id, full_name, phone, relationship, created_at")
       .eq("user_id", user.id)
       .order("created_at", { ascending: false });
 
@@ -21,7 +40,9 @@ export async function GET(request: Request) {
       );
     }
 
-    return apiPrivateSuccess({ contacts: data ?? [] });
+    return apiPrivateSuccess({
+      contacts: ((data ?? []) as TrustedContactRow[]).map(mapTrustedContact),
+    });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/passenger/trusted-contacts");
   }
@@ -72,11 +93,11 @@ export async function POST(request: Request) {
       .from("trusted_contacts")
       .insert({
         user_id: user.id,
-        name,
+        full_name: name,
         phone,
         relationship,
       })
-      .select("id, name, phone, relationship, created_at")
+      .select("id, full_name, phone, relationship, created_at")
       .single();
 
     if (error || !data) {
@@ -88,7 +109,10 @@ export async function POST(request: Request) {
       );
     }
 
-    return apiPrivateSuccess({ contact: data }, 201);
+    return apiPrivateSuccess(
+      { contact: mapTrustedContact(data as TrustedContactRow) },
+      201
+    );
   } catch (error) {
     return apiErrorResponse(error, "POST /api/passenger/trusted-contacts");
   }
