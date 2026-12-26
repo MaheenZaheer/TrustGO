@@ -137,53 +137,79 @@ export async function POST(request: Request) {
 
     const createdAlerts: Array<{ alert_type: string; details: string }> = [];
 
-    if (ride.status === "ongoing" && evaluation.isRouteDeviation) {
-      const details = `Route deviation detected: ${evaluation.routeDeviationKm} km from expected corridor.`;
-      const { error: devErr } = await supabase
+    // safety_alerts has no resolved status. An unacknowledged alert is still open.
+    async function hasOpenAlert(alertType: "route_deviation" | "unusual_stop") {
+      const { data: openAlert, error: openAlertError } = await supabase
         .schema("public")
         .from("safety_alerts")
-        .insert({
-          ride_id: rideId,
-          alert_type: "route_deviation",
-          severity: "warning",
-          latitude: lat,
-          longitude: lng,
-          details,
-        });
-      if (!devErr) {
-        createdAlerts.push({ alert_type: "route_deviation", details });
-        await supabase.schema("public").from("notifications").insert({
-          user_id: ride.passenger_id,
-          ride_id: rideId,
-          type: "route_deviation",
-          title: "Route Deviation Alert",
-          message: details,
-        });
+        .select("id")
+        .eq("ride_id", rideId)
+        .eq("alert_type", alertType)
+        .eq("acknowledged", false)
+        .limit(1)
+        .maybeSingle();
+      if (openAlertError) {
+        throw new ApiError(
+          "INTERNAL_ERROR",
+          "Existing safety alerts could not be checked.",
+          500,
+          openAlertError
+        );
+      }
+      return Boolean(openAlert);
+    }
+
+    if (ride.status === "ongoing" && evaluation.isRouteDeviation) {
+      if (!(await hasOpenAlert("route_deviation"))) {
+        const details = `Route deviation detected: ${evaluation.routeDeviationKm} km from expected corridor.`;
+        const { error: devErr } = await supabase
+          .schema("public")
+          .from("safety_alerts")
+          .insert({
+            ride_id: rideId,
+            alert_type: "route_deviation",
+            severity: "warning",
+            latitude: lat,
+            longitude: lng,
+            details,
+          });
+        if (!devErr) {
+          createdAlerts.push({ alert_type: "route_deviation", details });
+          await supabase.schema("public").from("notifications").insert({
+            user_id: ride.passenger_id,
+            ride_id: rideId,
+            type: "route_deviation",
+            title: "Route Deviation Alert",
+            message: details,
+          });
+        }
       }
     }
 
     if (ride.status === "ongoing" && evaluation.isUnusualStop) {
-      const details = `Unusual stop detected: stationary for ${evaluation.stoppedMinutes} minutes.`;
-      const { error: stopErr } = await supabase
-        .schema("public")
-        .from("safety_alerts")
-        .insert({
-          ride_id: rideId,
-          alert_type: "unusual_stop",
-          severity: "warning",
-          latitude: lat,
-          longitude: lng,
-          details,
-        });
-      if (!stopErr) {
-        createdAlerts.push({ alert_type: "unusual_stop", details });
-        await supabase.schema("public").from("notifications").insert({
-          user_id: ride.passenger_id,
-          ride_id: rideId,
-          type: "unusual_stop",
-          title: "Unusual Stop Alert",
-          message: details,
-        });
+      if (!(await hasOpenAlert("unusual_stop"))) {
+        const details = `Unusual stop detected: stationary for ${evaluation.stoppedMinutes} minutes.`;
+        const { error: stopErr } = await supabase
+          .schema("public")
+          .from("safety_alerts")
+          .insert({
+            ride_id: rideId,
+            alert_type: "unusual_stop",
+            severity: "warning",
+            latitude: lat,
+            longitude: lng,
+            details,
+          });
+        if (!stopErr) {
+          createdAlerts.push({ alert_type: "unusual_stop", details });
+          await supabase.schema("public").from("notifications").insert({
+            user_id: ride.passenger_id,
+            ride_id: rideId,
+            type: "unusual_stop",
+            title: "Unusual Stop Alert",
+            message: details,
+          });
+        }
       }
     }
 

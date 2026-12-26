@@ -2697,7 +2697,14 @@ test("journey monitor records location points and raises route deviation alerts"
         return q;
       }
       if (table === "safety_alerts") {
+        const readQuery = {
+          select: () => readQuery,
+          eq: () => readQuery,
+          limit: () => readQuery,
+          maybeSingle: async () => ({ data: null, error: null }),
+        };
         return {
+          ...readQuery,
           insert: async (payload) => {
             createdAlerts.push(payload);
             return { error: null };
@@ -2742,6 +2749,131 @@ test("journey monitor records location points and raises route deviation alerts"
   assert.equal(createdAlerts[0].alert_type, "route_deviation");
   assert.equal(createdNotifications.length, 1);
   assert.equal(createdNotifications[0].user_id, passengerId);
+});
+
+test("journey monitor does not repeat an open route deviation alert but allows a new one after acknowledgement", async () => {
+  const rideId = "11111111-1111-4111-8111-111111111111";
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const passengerId = "33333333-3333-4333-8333-333333333333";
+  const storedAlerts = [];
+  const createdNotifications = [];
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      if (table === "rides") {
+        const q = {
+          select: () => q,
+          eq: () => q,
+          maybeSingle: async () => ({
+            data: {
+              id: rideId,
+              passenger_id: passengerId,
+              driver_id: driverId,
+              status: "ongoing",
+              pickup_latitude: 31.5,
+              pickup_longitude: 74.3,
+              destination_latitude: 31.6,
+              destination_longitude: 74.4,
+            },
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === "ride_location_points") {
+        const q = {
+          insert: async () => ({ error: null }),
+          select: () => q,
+          eq: () => q,
+          order: () => q,
+          limit: async () => ({
+            data: [
+              { latitude: 31.55, longitude: 74.8, created_at: new Date().toISOString() },
+            ],
+            error: null,
+          }),
+        };
+        return q;
+      }
+      if (table === "safety_alerts") {
+        const criteria = {};
+        const readQuery = {
+          select: () => readQuery,
+          eq: (column, value) => {
+            criteria[column] = value;
+            return readQuery;
+          },
+          limit: () => readQuery,
+          maybeSingle: async () => {
+            const match = storedAlerts.find((alert) =>
+              Object.entries(criteria).every(([column, value]) => alert[column] === value)
+            );
+            return { data: match ? { id: match.id } : null, error: null };
+          },
+          insert: async (payload) => {
+            storedAlerts.push({ id: `alert-${storedAlerts.length + 1}`, acknowledged: false, ...payload });
+            return { error: null };
+          },
+        };
+        return readQuery;
+      }
+      if (table === "notifications") {
+        return {
+          insert: async (payload) => {
+            createdNotifications.push(payload);
+            return { error: null };
+          },
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const monitorRoute = loadTypeScript("app/api/safety/monitor/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase,
+        user: { id: driverId },
+        profile: { id: driverId, role: "driver", is_active: true },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/safety": safety,
+  });
+
+  const sendPing = (lat, lng) =>
+    monitorRoute.POST(
+      new Request("https://trustgo.example/api/safety/monitor", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ rideId, lat, lng }),
+      })
+    );
+
+  // Two pings while the route deviation is still true and the alert is open.
+  const firstRes = await sendPing(31.55, 74.8);
+  assert.equal(firstRes.status, 200);
+  assert.equal(firstRes.body.data.evaluation.isRouteDeviation, true);
+  const secondRes = await sendPing(31.56, 74.81);
+  assert.equal(secondRes.status, 200);
+  assert.equal(secondRes.body.data.evaluation.isRouteDeviation, true);
+  assert.equal(secondRes.body.data.createdAlerts.length, 0);
+  assert.equal(storedAlerts.length, 1);
+  assert.equal(storedAlerts[0].alert_type, "route_deviation");
+  assert.equal(storedAlerts[0].acknowledged, false);
+  assert.equal(createdNotifications.length, 1);
+
+  // Admin acknowledges the alert, then a new ping raises a new alert.
+  storedAlerts[0].acknowledged = true;
+  const thirdRes = await sendPing(31.57, 74.82);
+  assert.equal(thirdRes.status, 200);
+  assert.equal(thirdRes.body.data.createdAlerts.length, 1);
+  assert.equal(storedAlerts.length, 2);
+  assert.equal(storedAlerts[1].alert_type, "route_deviation");
+  assert.equal(storedAlerts[1].acknowledged, false);
+  assert.equal(createdNotifications.length, 2);
 });
 
 test("admin safety PATCH updates SOS incident and records an admin audit entry", async () => {
