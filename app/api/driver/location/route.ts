@@ -72,7 +72,7 @@ export async function PUT(request: Request) {
       const { data: approvedApplication, error: applicationError } =
         await supabase
           .schema("public")
-          .from("driver_verification_applications")
+          .from("driver_verifications")
           .select("vehicle_id")
           .eq("driver_id", user.id)
           .eq("status", "approved")

@@ -40,7 +40,7 @@ export async function PATCH(request: Request) {
 
     const { data: application, error: applicationError } = await supabase
       .schema("public")
-      .from("driver_verification_applications")
+      .from("driver_verifications")
       .select("id, status")
       .eq("id", applicationId)
       .maybeSingle();
