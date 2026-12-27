@@ -1,5 +1,9 @@
 import { requireDriver } from "@/lib/api/driver";
-import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
+import {
+  apiErrorResponse,
+  ApiError,
+  apiPrivateSuccess,
+} from "@/lib/api/response";
 import { isRecord, requireCoordinatePair } from "@/lib/api/validation";
 
 export async function PUT(request: Request) {
@@ -64,7 +68,7 @@ export async function PUT(request: Request) {
           error
         );
       }
-      return apiSuccess({ location: data });
+      return apiPrivateSuccess({ location: data });
     }
 
     const { lat, lng } = requireCoordinatePair(body.lat, body.lng, "driver");
@@ -169,7 +173,7 @@ export async function PUT(request: Request) {
       );
     }
 
-    return apiSuccess({ location: data });
+    return apiPrivateSuccess({ location: data });
   } catch (error) {
     return apiErrorResponse(error, "PUT /api/driver/location");
   }

@@ -42,7 +42,7 @@ export async function GET(request: Request) {
       db
         .from("safety_alerts")
         .select(
-          "id, ride_id, alert_type, severity, latitude, longitude, details, acknowledged, acknowledged_at, created_at"
+          "id, ride_id, alert_type, severity, details, acknowledged_by, acknowledged_at, created_at"
         )
         .order("created_at", { ascending: false })
         .limit(100),
@@ -58,7 +58,19 @@ export async function GET(request: Request) {
     }
 
     const incidents = incidentsResult.data ?? [];
-    const alerts = alertsResult.data ?? [];
+    const alerts = ((alertsResult.data ?? []) as Array<{
+      id: string;
+      ride_id: string;
+      alert_type: string;
+      severity: string;
+      details: string;
+      acknowledged_by: string | null;
+      acknowledged_at: string | null;
+      created_at: string;
+    }>).map((row) => ({
+      ...row,
+      acknowledged: row.acknowledged_at !== null,
+    }));
 
     const userIds = [
       ...new Set(
@@ -111,12 +123,11 @@ export async function PATCH(request: Request) {
         .schema("public")
         .from("safety_alerts")
         .update({
-          acknowledged: true,
           acknowledged_by: user.id,
           acknowledged_at: new Date().toISOString(),
         })
         .eq("id", alertId)
-        .select("id, acknowledged, acknowledged_at")
+        .select("id, acknowledged_by, acknowledged_at")
         .maybeSingle();
 
       if (error) {
@@ -138,7 +149,9 @@ export async function PATCH(request: Request) {
         "safety_alert",
         alertId
       );
-      return apiPrivateSuccess({ alert: data });
+      return apiPrivateSuccess({
+        alert: { ...data, acknowledged: data.acknowledged_at !== null },
+      });
     }
 
     const incidentId = requireUuid(body.incidentId, "incident ID");

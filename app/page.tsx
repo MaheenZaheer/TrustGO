@@ -1,3 +1,4 @@
+import Link from "next/link";
 
 const features = [
   {
@@ -24,14 +25,14 @@ export default function Home() {
   return (
     <main className="min-h-screen overflow-hidden bg-[#f7fbf9] text-[#183b38]">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-6 py-5 lg:px-10">
-        <a href="#" className="flex items-center gap-2">
+        <Link href="/" className="flex items-center gap-2">
           <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#078879] text-2xl text-white">
             ↗
           </span>
           <span className="text-2xl font-extrabold tracking-tight">
             Trust<span className="text-[#078879]">GO</span>
           </span>
-        </a>
+        </Link>
 
         <div className="hidden items-center gap-8 text-sm font-medium text-[#52716c] md:flex">
           <a href="#features" className="transition hover:text-[#078879]">
@@ -46,18 +47,18 @@ export default function Home() {
         </div>
 
         <div className="flex items-center gap-3">
-          <a
+          <Link
             href="/login"
             className="hidden rounded-full px-4 py-3 text-sm font-semibold text-[#315b55] transition hover:bg-[#e8f5ef] sm:inline-flex"
           >
             Log in
-          </a>
-          <a
+          </Link>
+          <Link
             href="/signup"
             className="rounded-full bg-[#078879] px-5 py-3 text-sm font-semibold text-white shadow-md shadow-[#078879]/15 transition duration-200 hover:-translate-y-0.5 hover:bg-[#066e62] hover:shadow-lg"
           >
             Sign up <span aria-hidden="true">→</span>
-          </a>
+          </Link>
         </div>
       </nav>
 

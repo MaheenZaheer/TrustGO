@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PageHeading, PaginationControls } from "@/components/portal-ui";
 
 type UserProfile = {
   id: string;
@@ -15,6 +16,8 @@ type UserResponse = {
   currentAdminId: string;
 };
 
+const PAGE_SIZE = 12;
+
 export default function ManageUsers() {
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [currentAdminId, setCurrentAdminId] = useState("");
@@ -22,10 +25,18 @@ export default function ManageUsers() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [role, setRole] = useState("all");
   const [active, setActive] = useState("all");
   const [busyUserId, setBusyUserId] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [page, setPage] = useState(1);
+  const visibleUsers = users.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     let cancelled = false;
@@ -33,7 +44,7 @@ export default function ManageUsers() {
     async function loadUsers() {
       setLoading(true);
       setError("");
-      const params = new URLSearchParams({ q: search, role, active });
+      const params = new URLSearchParams({ q: debouncedSearch, role, active });
       try {
         const response = await fetch(`/api/admin/users?${params}`, {
           cache: "no-store",
@@ -62,7 +73,7 @@ export default function ManageUsers() {
     return () => {
       cancelled = true;
     };
-  }, [search, role, active, refreshKey]);
+  }, [debouncedSearch, role, active, refreshKey]);
 
   async function changeAccountStatus(profile: UserProfile) {
     setBusyUserId(profile.id);
@@ -96,19 +107,21 @@ export default function ManageUsers() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <header className="mb-8">
-        <h1 className="text-3xl font-extrabold text-[#183b38]">Manage users</h1>
-        <p className="mt-1 text-sm text-[#607a75]">
-          Search TrustGO accounts and manage account availability.
-        </p>
-      </header>
+      <PageHeading
+        eyebrow="Accounts"
+        title="Manage users"
+        description="Search TrustGO accounts, review their roles, and manage account availability."
+      />
 
-      <section className="mb-5 grid gap-3 rounded-2xl border border-[#dcece5] bg-white p-4 sm:grid-cols-3">
+      <section aria-label="User filters" className="tg-card mb-5 grid gap-3 p-4 sm:grid-cols-3">
         <label className="text-sm font-semibold text-[#315b55]">
           Search name or email
           <input
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setPage(1);
+              setSearch(event.target.value);
+            }}
             maxLength={100}
             className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
             placeholder="Search users"
@@ -118,7 +131,10 @@ export default function ManageUsers() {
           Role
           <select
             value={role}
-            onChange={(event) => setRole(event.target.value)}
+            onChange={(event) => {
+              setPage(1);
+              setRole(event.target.value);
+            }}
             className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
           >
             <option value="all">All roles</option>
@@ -131,7 +147,10 @@ export default function ManageUsers() {
           Account status
           <select
             value={active}
-            onChange={(event) => setActive(event.target.value)}
+            onChange={(event) => {
+              setPage(1);
+              setActive(event.target.value);
+            }}
             className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
           >
             <option value="all">All statuses</option>
@@ -152,7 +171,7 @@ export default function ManageUsers() {
         </p>
       )}
 
-      <div className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+      <div className="tg-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[700px] text-left">
             <thead>
@@ -178,7 +197,7 @@ export default function ManageUsers() {
                   </td>
                 </tr>
               ) : (
-                users.map((profile) => {
+                visibleUsers.map((profile) => {
                   const isSelf = profile.id === currentAdminId;
                   return (
                     <tr key={profile.id}>
@@ -206,7 +225,7 @@ export default function ManageUsers() {
                             type="button"
                             onClick={() => void changeAccountStatus(profile)}
                             disabled={busyUserId === profile.id}
-                            className="rounded-lg border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                            className="tg-button-secondary px-3 py-2 text-sm disabled:opacity-50"
                           >
                             {busyUserId === profile.id
                               ? "Saving…"
@@ -224,6 +243,12 @@ export default function ManageUsers() {
           </table>
         </div>
       </div>
+      <PaginationControls
+        page={page}
+        pageSize={PAGE_SIZE}
+        total={users.length}
+        onPageChange={setPage}
+      />
       <p className="mt-3 text-xs text-gray-500">
         Only account status can be changed here. Roles and credentials are not exposed.
       </p>

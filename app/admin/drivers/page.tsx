@@ -6,6 +6,7 @@ import {
   REQUIRED_DRIVER_DOCUMENT_TYPES,
   type DriverDocumentType,
 } from "@/lib/driver-verification";
+import { PageHeading, PaginationControls } from "@/components/portal-ui";
 
 type Vehicle = {
   id: string;
@@ -55,12 +56,15 @@ export default function AdminDriversPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
   const [busyApplicationId, setBusyApplicationId] = useState("");
   const [busyGenderDriverId, setBusyGenderDriverId] = useState("");
   const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [refreshKey, setRefreshKey] = useState(0);
+  const [page, setPage] = useState(1);
+  const pageSize = 8;
 
   const fetchDrivers = useCallback(async (): Promise<Driver[]> => {
     const response = await fetch("/api/admin/drivers", { cache: "no-store" });
@@ -199,19 +203,27 @@ export default function AdminDriversPage() {
   }
 
   const filteredDrivers = drivers.filter((driver) => {
-    if (statusFilter === "all") return true;
-    if (statusFilter === "unsubmitted") return driver.applications.length === 0;
-    return driver.applications.some((application) => application.status === statusFilter);
+    const query = search.trim().toLocaleLowerCase();
+    const matchesSearch =
+      !query ||
+      [driver.full_name, driver.email, driver.phone]
+        .some((value) => value?.toLocaleLowerCase().includes(query));
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusFilter === "unsubmitted"
+        ? driver.applications.length === 0
+        : driver.applications.some((application) => application.status === statusFilter));
+    return matchesSearch && matchesStatus;
   });
+  const visibleDrivers = filteredDrivers.slice((page - 1) * pageSize, page * pageSize);
 
   return (
     <div className="mx-auto max-w-6xl">
-      <header className="mb-6">
-        <h1 className="text-3xl font-extrabold text-[#183b38]">Driver verification</h1>
-        <p className="mt-1 text-sm text-[#607a75]">
-          Review private application documents, verify driver gender, and record a final decision.
-        </p>
-      </header>
+      <PageHeading
+        eyebrow="Trust and eligibility"
+        title="Driver verification"
+        description="Review private documents, verify driver gender, and record an auditable decision."
+      />
 
       <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
         Documents are stored privately and opened through short-lived links. A live
@@ -231,6 +243,19 @@ export default function AdminDriversPage() {
       )}
 
       <section aria-label="Filter driver applications" className="mb-5 flex flex-wrap gap-2">
+        <label className="sr-only" htmlFor="driver-search">Search drivers</label>
+        <input
+          id="driver-search"
+          type="search"
+          value={search}
+          onChange={(event) => {
+            setPage(1);
+            setSearch(event.target.value);
+          }}
+          maxLength={100}
+          placeholder="Search name, email or phone"
+          className="min-w-0 flex-1 rounded-xl border border-[#d7e6df] bg-white px-3 py-2 text-sm sm:min-w-64"
+        />
         {(
           [
             ["all", "All drivers"],
@@ -243,7 +268,10 @@ export default function AdminDriversPage() {
           <button
             key={value}
             type="button"
-            onClick={() => setStatusFilter(value)}
+          onClick={() => {
+            setPage(1);
+            setStatusFilter(value);
+          }}
             className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${
               statusFilter === value
                 ? "bg-[#0D7A66] text-white"
@@ -265,10 +293,10 @@ export default function AdminDriversPage() {
             No matching driver accounts found.
           </p>
         ) : (
-          filteredDrivers.map((driver) => (
+          visibleDrivers.map((driver) => (
             <article
               key={driver.id}
-              className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm"
+              className="tg-card p-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -486,6 +514,12 @@ export default function AdminDriversPage() {
           ))
         )}
       </section>
+      <PaginationControls
+        page={page}
+        pageSize={pageSize}
+        total={filteredDrivers.length}
+        onPageChange={setPage}
+      />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PageHeading } from "@/components/portal-ui";
 
 type FareConfiguration = {
   ride_category: string;
@@ -109,15 +110,11 @@ export default function FareConfigurationPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <header className="mb-8">
-        <h1 className="text-3xl font-extrabold text-[#183b38]">
-          Fare configuration
-        </h1>
-        <p className="mt-1 text-sm text-[#607a75]">
-          Update the active base fare and per-kilometre rate. Changes are
-          recorded in the admin audit log.
-        </p>
-      </header>
+      <PageHeading
+        eyebrow="Pricing controls"
+        title="Fare configuration"
+        description="Update active base fares and per-kilometre rates. Each saved change is recorded in the admin audit log."
+      />
 
       {error && (
         <p role="alert" className="mb-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">
@@ -143,7 +140,7 @@ export default function FareConfigurationPage() {
                 event.preventDefault();
                 void saveConfiguration(configuration);
               }}
-              className="rounded-2xl border border-[#dcece5] bg-white p-5"
+              className="tg-card p-5"
             >
               <h2 className="text-lg font-bold text-[#183b38]">
                 {configuration.ride_category}

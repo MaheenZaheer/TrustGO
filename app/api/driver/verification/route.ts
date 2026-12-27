@@ -22,7 +22,7 @@ export async function GET(request: Request) {
       supabase
         .schema("public")
         .from("vehicles")
-        .select("id, vehicle_type, make, model, color, is_verified")
+        .select("id, vehicle_type, make, model, color, registration_number, is_verified")
         .eq("driver_id", user.id)
         .order("updated_at", { ascending: false }),
     ]);

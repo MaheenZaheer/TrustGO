@@ -153,3 +153,30 @@
 3. **Mobile Platform (React Native + Expo):** Build Passenger and Driver mobile apps reusing existing Bearer-token APIs.
 4. **External Notifications, Payments & E2EE Chat:** Integrate push/SMS notifications for SOS/trusted contacts, payment gateway processing, and MLS-based E2EE chat.
 5. **System Testing, Deployment & Presentation:** Execute full system/UAT/OWASP ASVS testing, production deployment, monitoring setup, and produce the explainer video.
+
+## 7. Follow-up Implementation — 27 December 2026
+
+- Added passenger-only live position lookup for the assigned driver during accepted and ongoing rides. The database function returns coordinates only when the ride belongs to the authenticated passenger and the driver's last location is no more than two minutes old.
+- The passenger map polls this endpoint every 10 seconds during an active assigned ride and shows a distinct driver marker with its update time. Location responses are private and not cached.
+- The driver dashboard now watches browser GPS while online or assigned to an accepted/ongoing ride. It sends ride ID, coordinates, accuracy and GPS capture time every 10 seconds during active rides, with retry behavior, permission/error status, and a 15-second ride-status refresh fallback. Completed or unassigned rides stop ride-scoped updates.
+- Active ride GPS samples are validated by `/api/safety/monitor`: the authenticated user must be the persisted assigned driver, ride status must be accepted or ongoing, coordinate/accuracy/capture time bounds are enforced, and no driver ID is accepted from the client. Points go into the existing `public.ride_location_points` table; nearby-driver locations remain a separate flow.
+- Passenger lookup uses `/api/rides/driver/location` and `public.get_active_ride_driver_location(uuid)`. The RPC filters by `rides.passenger_id = auth.uid()`, active status, driver-recorded point and a two-minute freshness window. It returns nothing for stale points and cannot expose another passenger's ride.
+- The passenger map keeps the driver marker and moves it smoothly as fixes arrive. It uses persisted ride route geometry and the active ride pickup/destination when available.
+- The admin portal now has responsive navigation and shared heading/metric treatments. Admin tables have responsive filters, search and pagination; the landing page uses Next links. Global focus, reduced-motion, form, card and button styles were aligned across portals. Driver controls communicate GPS state accessibly and cannot toggle offline during an assigned active ride.
+- `supabase/migrations/013_active_ride_driver_location.sql` defines only the scoped RPC over existing `ride_location_points`; it does not create or alter a location table. The project owner reports migration 013 has already been executed in Supabase. It was not executed from this workspace.
+- Verification on this branch: `npm.cmd test` — **55 passed**; `npx.cmd --no-install next typegen` — **passed**; `npx.cmd --no-install tsc --noEmit` — **passed**; `npm.cmd run lint` — **passed**; `npm.cmd run build` — **passed**. Live Supabase behavior and real-device browser GPS remain unverified.
+
+## 8. Follow-up Implementation — Non-Member-2 Workflows, Monitoring & Admin Polish
+
+- **Unusual-Stop & Route Deviation Monitoring (`lib/safety.ts`, `app/api/admin/overview/route.ts`, `app/api/admin/safety/route.ts`):**
+  - Updated `evaluateJourneySafety` to inspect the newest contiguous stationary streak within `UNUSUAL_STOP_RADIUS_KM` (`0.08 km`) rather than failing when earlier points in the 45-sample window moved.
+  - Fixed live-schema mismatches on `safety_alerts` in `GET /api/admin/overview` (`.is("acknowledged_at", null)`) and the alerts queries/updates in `GET/PATCH /api/admin/safety` (`acknowledged_at`, `acknowledged_by`, omitting nonexistent `acknowledged`/`latitude`/`longitude`), without modifying SOS incident workflows.
+  - Added live **Journey Monitoring** corridor/stop feedback inside the driver's ongoing ride view (`app/driver/page.tsx`) and alert timestamps on `app/passenger/page.tsx`.
+- **Gender-Based Matching & Eligibility (`app/api/driver/rides/route.ts`, `app/driver/page.tsx`, `app/passenger/page.tsx`):**
+  - Filtered driver `pendingRides` in `GET /api/driver/rides` using both `isDriverGenderMatchForRide` and `isVehicleEligibleForRide` (matching the driver's approved `vehicle_type`), so approved Standard drivers do not see Premium/SUV requests.
+  - Displayed `driver_gender_preference` badges on driver pending ride cards, validated vehicle/gender setup inputs, and required passenger gender selection before booking so female passengers are not silently defaulted.
+- **Admin Oversight, Passenger/Driver History & Mobile Prep:**
+  - Included `driver_gender_preference`, `payment_method`, and `cancellation_reason` in `/api/admin/rides` and `/admin/rides`.
+  - Added `<PageHeading>`, alert status filters (`All`, `Open`, `Acknowledged`), and `<PaginationControls>` on `/admin/safety` alerts, plus search/pagination on `/admin/audit`, `/passenger/rides`, and `/driver` ride history.
+  - Included `registration_number` in `GET /api/driver/verification` and `/driver/verification`, and documented Bearer-token Mobile API readiness in `README.md`.
+- **Checks after final edit:** `npm.cmd test` — **57 passed, 0 failed** (mocked Supabase); `npx.cmd --no-install next typegen` — **passed**; `npx.cmd --no-install tsc --noEmit` — **passed**; `npm.cmd run lint` — **passed**; `npm.cmd run build` — **passed (58/58 routes)**.

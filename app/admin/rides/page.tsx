@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { PageHeading, PaginationControls } from "@/components/portal-ui";
 import { getStatusBadgeClasses, getStatusLabel } from "@/lib/rides";
 
 type AdminRide = {
@@ -10,6 +11,9 @@ type AdminRide = {
   destination_address: string | null;
   ride_category: string | null;
   ride_type: string | null;
+  driver_gender_preference?: string | null;
+  payment_method?: string | null;
+  cancellation_reason?: string | null;
   distance_km: number | null;
   final_fare: number | null;
   created_at: string;
@@ -23,6 +27,7 @@ type AdminRide = {
 };
 
 const STATUSES = ["pending", "accepted", "ongoing", "completed", "cancelled"];
+const PAGE_SIZE = 8;
 
 function formatTimestamp(value: string | null) {
   if (!value) return "—";
@@ -33,16 +38,24 @@ function formatTimestamp(value: string | null) {
 export default function AdminRidesPage() {
   const [rides, setRides] = useState<AdminRide[]>([]);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [status, setStatus] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [page, setPage] = useState(1);
+  const visibleRides = rides.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    return () => window.clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     let cancelled = false;
     async function loadRides() {
       setLoading(true);
       setError("");
-      const params = new URLSearchParams({ q: search, status });
+      const params = new URLSearchParams({ q: debouncedSearch, status });
       try {
         const response = await fetch(`/api/admin/rides?${params}`, {
           cache: "no-store",
@@ -68,23 +81,25 @@ export default function AdminRidesPage() {
     return () => {
       cancelled = true;
     };
-  }, [search, status]);
+  }, [debouncedSearch, status]);
 
   return (
     <div className="mx-auto max-w-7xl">
-      <header className="mb-6">
-        <h1 className="text-3xl font-extrabold text-[#183b38]">Ride records</h1>
-        <p className="mt-1 text-sm text-[#607a75]">
-          Read-only ride history, active monitoring, and lifecycle timestamps.
-        </p>
-      </header>
+      <PageHeading
+        eyebrow="Journey operations"
+        title="Ride records"
+        description="Review active journeys, completed rides, and lifecycle timestamps."
+      />
 
-      <section className="mb-5 grid gap-3 rounded-2xl border border-[#dcece5] bg-white p-4 sm:grid-cols-2">
+      <section aria-label="Ride filters" className="tg-card mb-5 grid gap-3 p-4 sm:grid-cols-2">
         <label className="text-sm font-semibold text-[#315b55]">
           Search ride ID or passenger/driver name or email
           <input
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              setPage(1);
+              setSearch(event.target.value);
+            }}
             maxLength={100}
             className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
             placeholder="Search ride records"
@@ -94,7 +109,10 @@ export default function AdminRidesPage() {
           Ride status
           <select
             value={status}
-            onChange={(event) => setStatus(event.target.value)}
+            onChange={(event) => {
+              setPage(1);
+              setStatus(event.target.value);
+            }}
             className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
           >
             <option value="all">All statuses</option>
@@ -122,10 +140,10 @@ export default function AdminRidesPage() {
             No matching rides found.
           </p>
         ) : (
-          rides.map((ride) => (
+          visibleRides.map((ride) => (
             <article
               key={ride.id}
-              className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm"
+              className="tg-card p-5"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -164,8 +182,20 @@ export default function AdminRidesPage() {
                   <dd className="mt-1 text-gray-800">
                     {ride.ride_category || ride.ride_type || "—"} /{" "}
                     {ride.distance_km == null ? "—" : `${ride.distance_km} km`}
+                    {ride.driver_gender_preference
+                      ? ` · Pref: ${ride.driver_gender_preference}`
+                      : ""}
+                    {ride.payment_method
+                      ? ` · ${ride.payment_method.toUpperCase()}`
+                      : ""}
                   </dd>
                 </div>
+                {ride.cancellation_reason && (
+                  <div className="sm:col-span-2">
+                    <dt className="font-medium text-rose-700">Cancellation reason</dt>
+                    <dd className="mt-1 text-rose-800">{ride.cancellation_reason}</dd>
+                  </div>
+                )}
                 <div className="sm:col-span-2">
                   <dt className="font-medium text-gray-500">Lifecycle timestamps</dt>
                   <dd className="mt-1 grid gap-x-4 gap-y-1 text-gray-700 sm:grid-cols-2">
@@ -182,6 +212,12 @@ export default function AdminRidesPage() {
           ))
         )}
       </section>
+      <PaginationControls
+        page={page}
+        pageSize={PAGE_SIZE}
+        total={rides.length}
+        onPageChange={setPage}
+      />
       {!loading && rides.length === 100 && (
         <p className="mt-4 text-xs text-gray-500">
           Showing the latest 100 matching rides.

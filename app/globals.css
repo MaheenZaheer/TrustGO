@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f7fbf9;
+  --foreground: #183b38;
+  --trustgo-accent: #078879;
+  --trustgo-ink: #183b38;
+  --trustgo-muted: #607a75;
+  --trustgo-border: #dce9e4;
 }
 
 @theme inline {
@@ -12,15 +16,142 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+html {
+  scroll-behavior: smooth;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
+  font-feature-settings: "ss01" on;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: #cbe8dd;
+  color: #163b36;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--trustgo-accent) 70%, white);
+  outline-offset: 2px;
+}
+
+:where(button, input, select, textarea) {
+  font: inherit;
+}
+
+input:not([type="checkbox"]):not([type="radio"]),
+select,
+textarea {
+  border-radius: 0.75rem;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--trustgo-accent);
+  box-shadow: 0 0 0 3px rgb(7 136 121 / 12%);
+}
+
+button {
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+.tg-card {
+  border: 1px solid var(--trustgo-border);
+  border-radius: 1.15rem;
+  background: #fff;
+  box-shadow: 0 8px 28px rgb(24 59 56 / 4%);
+}
+
+.tg-card thead tr {
+  background: #f5f9f7;
+  color: #607a75;
+}
+
+.tg-card thead th {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.tg-card tbody tr {
+  transition: background-color 130ms ease;
+}
+
+.tg-card tbody tr:hover {
+  background: #f8fbf9;
+}
+
+.tg-button-primary,
+.tg-button-secondary {
+  display: inline-flex;
+  min-height: 2.5rem;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  font-weight: 650;
+  transition:
+    color 150ms ease,
+    background-color 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
+}
+
+.tg-button-primary {
+  border: 1px solid #087f70;
+  background: #087f70;
+  color: white;
+  box-shadow: 0 3px 8px rgb(8 127 112 / 14%);
+}
+
+.tg-button-primary:hover:not(:disabled) {
+  border-color: #066e62;
+  background: #066e62;
+  box-shadow: 0 5px 12px rgb(8 127 112 / 18%);
+}
+
+.tg-button-secondary {
+  border: 1px solid #d6e4de;
+  background: white;
+  color: #315b55;
+}
+
+.tg-button-secondary:hover:not(:disabled) {
+  border-color: #aacfc1;
+  background: #f1f8f5;
+}
+
+.tg-button-primary:disabled,
+.tg-button-secondary:disabled {
+  opacity: 0.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
 }

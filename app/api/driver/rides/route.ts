@@ -1,6 +1,9 @@
 import { requireDriver } from "@/lib/api/driver";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
-import { isDriverGenderMatchForRide } from "@/lib/driver-eligibility";
+import {
+  isDriverGenderMatchForRide,
+  isVehicleEligibleForRide,
+} from "@/lib/driver-eligibility";
 import type { RideRecord } from "@/lib/rides";
 
 export async function GET(request: Request) {
@@ -71,12 +74,13 @@ export async function GET(request: Request) {
       );
     }
 
+    let approvedVehicleType: string | null = null;
     let isApprovedDriver = false;
     if (approvedApplicationResult.data?.vehicle_id) {
       const { data: verifiedVehicle, error: vehicleError } = await supabase
         .schema("public")
         .from("vehicles")
-        .select("id")
+        .select("id, vehicle_type")
         .eq("id", approvedApplicationResult.data.vehicle_id)
         .eq("driver_id", user.id)
         .eq("is_verified", true)
@@ -92,6 +96,7 @@ export async function GET(request: Request) {
         );
       }
       isApprovedDriver = Boolean(verifiedVehicle);
+      approvedVehicleType = verifiedVehicle?.vehicle_type ?? null;
     }
 
     const earnings = Array.isArray(earningsResult.data)
@@ -112,6 +117,13 @@ export async function GET(request: Request) {
         ? ((pendingResult.data ?? []).filter(
             (ride) =>
               !rejectedRideIds.has(ride.id) &&
+              isVehicleEligibleForRide(
+                ride.ride_category ?? ride.ride_type ?? null,
+                approvedVehicleType,
+                true,
+                driverGender,
+                driverGenderVerified
+              ) &&
               isDriverGenderMatchForRide({
                 driverGenderPreference: ride.driver_gender_preference ?? "either",
                 rideCategory: ride.ride_category ?? ride.ride_type,

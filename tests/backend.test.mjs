@@ -2922,7 +2922,7 @@ test("journey monitor records location points and raises route deviation alerts"
     new Request("https://trustgo.example/api/safety/monitor", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ rideId, lat: 31.55, lng: 74.45 }),
+      body: JSON.stringify({ rideId, lat: 31.55, lng: 74.45, accuracy: 18, capturedAt: new Date().toISOString() }),
     })
   );
   assert.equal(res.status, 200);
@@ -2937,7 +2937,7 @@ test("journey monitor records location points and raises route deviation alerts"
     new Request("https://trustgo.example/api/safety/monitor", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ rideId, lat: 31.55, lng: 74.45 }),
+      body: JSON.stringify({ rideId, lat: 31.55, lng: 74.45, accuracy: 18, capturedAt: new Date().toISOString() }),
     })
   );
   assert.equal(passengerPoint.status, 403);
@@ -3046,7 +3046,7 @@ test("journey monitor does not repeat an open route deviation alert but allows a
       new Request("https://trustgo.example/api/safety/monitor", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ rideId, lat, lng }),
+        body: JSON.stringify({ rideId, lat, lng, accuracy: 18, capturedAt: new Date().toISOString() }),
       })
     );
 
@@ -3806,4 +3806,357 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("assigned driver location is private, passenger-scoped, and returned from the active-ride RPC", async () => {
+  const rideId = "11111111-1111-4111-8111-111111111111";
+  const location = {
+    latitude: 31.55,
+    longitude: 74.35,
+    updated_at: new Date().toISOString(),
+  };
+  let rpcName = "";
+  let rpcArgs = null;
+  const route = loadTypeScript("app/api/rides/driver/location/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({
+        supabase: {
+          rpc: async (name, args) => {
+            rpcName = name;
+            rpcArgs = args;
+            return { data: [location], error: null };
+          },
+        },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const result = await route.GET(
+    new Request(`https://trustgo.example/api/rides/driver/location?rideId=${rideId}`)
+  );
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(rpcName, "get_active_ride_driver_location");
+  assert.deepEqual(rpcArgs, { p_ride_id: rideId });
+  assert.deepEqual(result.body.data.location, location);
+
+  const migration = fs.readFileSync(
+    path.resolve(__dirname, "..", "supabase/migrations/013_active_ride_driver_location.sql"),
+    "utf8"
+  );
+  assert.match(migration, /r\.passenger_id\s*=\s*auth\.uid\(\)/i);
+  assert.match(migration, /r\.status\s+IN\s*\('accepted',\s*'ongoing'\)/i);
+  assert.match(migration, /point\.created_at\s*>=\s*now\(\)\s*-\s*interval\s+'2 minutes'/i);
+  assert.match(migration, /REVOKE ALL ON FUNCTION public\.get_active_ride_driver_location\(uuid\) FROM PUBLIC, anon/i);
+});
+
+test("active ride tracking stores driver points and exposes only the assigned passenger's fresh coordinates", async () => {
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const passengerId = "44444444-4444-4444-8444-444444444444";
+  const otherUserId = "33333333-3333-4333-8333-333333333333";
+  const rideId = "11111111-1111-4111-8111-111111111111";
+  let actorId = driverId;
+  let rideStatus = "accepted";
+  let pointWriteError = null;
+  const points = [];
+  const ride = {
+    id: rideId,
+    passenger_id: passengerId,
+    driver_id: driverId,
+    get status() { return rideStatus; },
+    pickup_latitude: 31.5,
+    pickup_longitude: 74.3,
+    destination_latitude: 31.6,
+    destination_longitude: 74.4,
+    route_coordinates: [[74.3, 31.5], [74.4, 31.6]],
+  };
+  const supabase = {
+    schema: () => supabase,
+    from(table) {
+      if (table === "rides") {
+        const query = {
+          select: () => query,
+          eq: () => query,
+          maybeSingle: async () => ({ data: ride, error: null }),
+        };
+        return query;
+      }
+      if (table === "ride_location_points") {
+        const query = {
+          insert: async (point) => {
+            if (!pointWriteError) {
+              points.push({ ...point, created_at: new Date().toISOString() });
+            }
+            return { error: pointWriteError };
+          },
+          select: () => query,
+          eq: () => query,
+          order: () => query,
+          limit: async () => ({ data: points.slice(-20), error: null }),
+        };
+        return query;
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async (name, args) => {
+      assert.equal(name, "get_active_ride_driver_location");
+      assert.deepEqual(args, { p_ride_id: rideId });
+      const latest = points.at(-1);
+      return {
+        data: latest
+          ? [{ latitude: latest.latitude, longitude: latest.longitude, updated_at: latest.created_at }]
+          : [],
+        error: null,
+      };
+    },
+  };
+  const monitorRoute = loadTypeScript("app/api/safety/monitor/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({ supabase, user: { id: actorId } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/safety": safety,
+  });
+  const passengerRoute = loadTypeScript("app/api/rides/driver/location/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({ supabase, user: { id: passengerId } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+  const sendLocation = (body = {}) =>
+    monitorRoute.POST(
+      new Request("https://trustgo.example/api/safety/monitor", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          rideId,
+          lat: 31.566,
+          lng: 74.361,
+          accuracy: 16,
+          capturedAt: new Date().toISOString(),
+          ...body,
+        }),
+      })
+    );
+
+  const acceptedUpdate = await sendLocation();
+  assert.equal(acceptedUpdate.status, 200);
+  assert.equal(points.at(-1).recorded_by, driverId);
+  const passengerRead = await passengerRoute.GET(
+    new Request(`https://trustgo.example/api/rides/driver/location?rideId=${rideId}`)
+  );
+  assert.equal(passengerRead.status, 200);
+  assert.equal(passengerRead.body.data.location.latitude, 31.566);
+  assert.equal(passengerRead.body.data.location.longitude, 74.361);
+
+  actorId = otherUserId;
+  assert.equal((await sendLocation()).status, 404);
+  actorId = passengerId;
+  assert.equal((await sendLocation()).status, 403);
+  actorId = driverId;
+  rideStatus = "completed";
+  assert.equal((await sendLocation()).status, 409);
+  rideStatus = "ongoing";
+  assert.equal((await sendLocation({ capturedAt: new Date(Date.now() - 60_000).toISOString() })).status, 400);
+  assert.equal((await sendLocation({ accuracy: 300 })).status, 400);
+  pointWriteError = new Error("database unavailable");
+  assert.equal((await sendLocation()).status, 500);
+});
+
+test("unusual stop detection ignores earlier movement before a 5+ minute stationary streak", () => {
+  const now = Date.now();
+  const stopAfterMovement = safety.evaluateJourneySafety({
+    current: { lat: 31.55, lng: 74.35 },
+    pickup: { lat: 31.5, lng: 74.3 },
+    destination: { lat: 31.6, lng: 74.4 },
+    recentPoints: [
+      { lat: 31.55, lng: 74.35, created_at: new Date(now - 6 * 60_000).toISOString() },
+      { lat: 31.55, lng: 74.35, created_at: new Date(now - 30_000).toISOString() },
+      // Earlier driving point should not mask the stationary 6-minute streak
+      { lat: 31.52, lng: 74.32, created_at: new Date(now - 7 * 60_000).toISOString() },
+    ],
+    nowMs: now,
+  });
+  assert.equal(stopAfterMovement.isUnusualStop, true);
+  assert.ok(stopAfterMovement.stoppedMinutes >= 6);
+});
+
+test("driver pending rides exclude mismatched vehicle categories and admin alerts use acknowledged_at", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const adminId = "33333333-3333-4333-8333-333333333333";
+  const alertId = "44444444-4444-4444-8444-444444444444";
+
+  const makeQuery = (data) => {
+    const q = {
+      select: () => q,
+      eq: () => q,
+      is: () => q,
+      order: () => q,
+      limit: () => q,
+      maybeSingle: async () => ({ data, error: null }),
+      then: (resolve, reject) => Promise.resolve({ data, error: null }).then(resolve, reject),
+    };
+    return q;
+  };
+
+  const driverSupabase = {
+    schema: () => driverSupabase,
+    from: (table) => {
+      if (table === "users") {
+        return makeQuery({
+          gender: "female",
+          gender_verified: true,
+          accept_male_passengers: false,
+        });
+      }
+      if (table === "driver_verification_applications") {
+        return makeQuery({ vehicle_id: vehicleId });
+      }
+      if (table === "vehicles") {
+        return makeQuery({ id: vehicleId, vehicle_type: "Standard" });
+      }
+      if (table === "rides") {
+        return makeQuery([
+          {
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            status: "pending",
+            ride_category: "Standard",
+            ride_type: "Standard",
+            driver_gender_preference: "female",
+          },
+          {
+            id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            status: "pending",
+            ride_category: "SUV",
+            ride_type: "SUV",
+            driver_gender_preference: "female",
+          },
+          {
+            id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            status: "pending",
+            ride_category: "Women Driver",
+            ride_type: "Women Driver",
+            driver_gender_preference: "female",
+          },
+        ]);
+      }
+      if (table === "ride_driver_rejections") {
+        return makeQuery([]);
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async () => ({ data: [{ completed_rides: 2 }], error: null }),
+  };
+
+  const driverRidesRoute = loadTypeScript("app/api/driver/rides/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase: driverSupabase, user: { id: driverId } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const ridesRes = await driverRidesRoute.GET(
+    new Request("https://trustgo.example/api/driver/rides")
+  );
+  assert.equal(ridesRes.status, 200);
+  assert.deepEqual(
+    ridesRes.body.data.pendingRides.map((r) => r.ride_category),
+    ["Standard", "Women Driver"]
+  );
+
+  const selectedColumns = [];
+  const updatePayloads = [];
+  const auditCalls = [];
+  const adminSupabase = {
+    schema: () => adminSupabase,
+    from: (table) => {
+      const q = {
+        select: (cols) => {
+          selectedColumns.push({ table, cols });
+          return q;
+        },
+        eq: () => q,
+        is: () => q,
+        in: () => q,
+        order: () => q,
+        limit: () => q,
+        update: (payload) => {
+          updatePayloads.push({ table, payload });
+          return {
+            eq: () => ({
+              select: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: alertId,
+                    acknowledged_by: adminId,
+                    acknowledged_at: payload.acknowledged_at,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        },
+        then: (resolve, reject) =>
+          Promise.resolve({
+            data:
+              table === "safety_alerts"
+                ? [
+                    {
+                      id: alertId,
+                      ride_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                      alert_type: "route_deviation",
+                      severity: "warning",
+                      details: "Route deviation detected",
+                      acknowledged_by: null,
+                      acknowledged_at: null,
+                      created_at: "2026-12-27T10:00:00Z",
+                    },
+                  ]
+                : [],
+            error: null,
+          }).then(resolve, reject),
+      };
+      return q;
+    },
+  };
+
+  const adminSafetyRoute = loadTypeScript("app/api/admin/safety/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({ supabase: adminSupabase, user: { id: adminId } }),
+    },
+    "@/lib/api/audit": {
+      recordAdminAuditLog: async (_sb, _adminId, action, targetType, targetId) => {
+        auditCalls.push({ action, targetType, targetId });
+      },
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const getRes = await adminSafetyRoute.GET(
+    new Request("https://trustgo.example/api/admin/safety")
+  );
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.body.data.alerts[0].acknowledged, false);
+  const alertSelect = selectedColumns.find((entry) => entry.table === "safety_alerts");
+  assert.ok(alertSelect && !alertSelect.cols.includes("latitude"));
+
+  const patchRes = await adminSafetyRoute.PATCH(
+    new Request("https://trustgo.example/api/admin/safety", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "alert", alertId }),
+    })
+  );
+  assert.equal(patchRes.status, 200);
+  assert.equal(patchRes.body.data.alert.acknowledged, true);
+  assert.equal("acknowledged" in updatePayloads[0].payload, false);
+  assert.equal(auditCalls[0].action, "acknowledge_safety_alert");
 });

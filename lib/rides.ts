@@ -32,6 +32,12 @@ export type AssignedDriverDetails = {
   registration_number: string | null;
 };
 
+export type AssignedDriverLocation = {
+  latitude: number;
+  longitude: number;
+  updated_at: string;
+};
+
 export type AssignedPassengerDetails = {
   passenger_id: string;
   full_name: string;
@@ -68,6 +74,7 @@ export type RideRecord = {
   completed_at: string | null;
   cancelled_at: string | null;
   cancellation_reason: string | null;
+  route_coordinates?: unknown;
   created_at: string;
   updated_at: string;
 };

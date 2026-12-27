@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { MetricCard, PageHeading } from "@/components/portal-ui";
 
 type Overview = {
   passengers: number;
@@ -75,28 +76,27 @@ export default function AdminDashboard() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <header className="mb-8 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold text-[#183b38]">Dashboard overview</h1>
-          <p className="mt-1 text-sm text-[#607a75]">
-            Current platform activity, driver verification, and safety monitoring.
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
+      <PageHeading
+        eyebrow="TrustGO operations"
+        title="Dashboard overview"
+        description="A live view of platform activity, driver verification, and safety operations."
+        action={
+          <>
           <Link
             href="/admin/safety"
-            className="rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100"
+            className="tg-button-secondary border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
           >
             Safety & SOS ({overview?.activeSosIncidents ?? 0})
           </Link>
           <Link
             href="/admin/drivers"
-            className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62]"
+            className="tg-button-primary px-4 py-2 text-xs"
           >
             Review Drivers ({overview?.pendingDriverApplications ?? 0})
           </Link>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       {error && (
         <p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-sm text-red-700">
@@ -104,35 +104,29 @@ export default function AdminDashboard() {
         </p>
       )}
 
-      <section aria-label="Platform statistics" className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
+      <section aria-label="Platform statistics" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {loading
-          ? Array.from({ length: 9 }, (_, index) => (
+          ? Array.from({ length: 6 }, (_, index) => (
               <div
                 key={index}
-                className="h-28 animate-pulse rounded-2xl border border-[#dcece5] bg-white"
+                aria-hidden="true"
+                className="h-32 animate-pulse rounded-[1.15rem] border border-[#dce9e4] bg-white"
               />
             ))
-          : metrics.map(([label, value]) => {
-              const isSosHighlight =
-                label === "Active SOS incidents" && Number(value) > 0;
-              return (
-                <article
-                  key={label}
-                  className={`rounded-2xl border bg-white p-6 shadow-sm ${
-                    isSosHighlight ? "border-red-300 bg-red-50/40" : "border-[#dcece5]"
-                  }`}
-                >
-                  <h2 className="text-sm font-semibold text-[#607a75]">{label}</h2>
-                  <p
-                    className={`mt-3 text-3xl font-extrabold ${
-                      isSosHighlight ? "text-red-700" : "text-[#183b38]"
-                    }`}
-                  >
-                    {value}
-                  </p>
-                </article>
-              );
-            })}
+          : metrics.map(([label, value]) => (
+              <MetricCard
+                key={String(label)}
+                label={String(label)}
+                value={value}
+                tone={
+                  (String(label).includes("SOS") || String(label).includes("Unacknowledged")) && Number(value) > 0
+                    ? "danger"
+                    : String(label).includes("Pending") && Number(value) > 0
+                      ? "warning"
+                      : "default"
+                }
+              />
+            ))}
       </section>
 
       {!loading && !error && !metrics.length && (

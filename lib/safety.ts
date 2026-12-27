@@ -82,30 +82,34 @@ export function evaluateJourneySafety(params: {
 
   const nowMs = params.nowMs ?? Date.now();
   const cutoffMs = nowMs - UNUSUAL_STOP_MINUTES * 60_000;
-  const pointsInWindow = params.recentPoints.filter((pt) => {
-    const ts = Date.parse(pt.created_at);
-    return Number.isFinite(ts) && ts <= nowMs;
-  });
+  const pointsWithTimestamp = params.recentPoints
+    .map((pt) => ({ pt, ts: Date.parse(pt.created_at) }))
+    .filter((entry) => Number.isFinite(entry.ts) && entry.ts <= nowMs)
+    .sort((a, b) => b.ts - a.ts);
+
+  // Walk newest -> oldest while the vehicle stays within UNUSUAL_STOP_RADIUS_KM
+  // so earlier movement in the 45-sample window does not hide a recent 5+ min stop.
+  const stationaryStreak: Array<{ pt: { lat: number; lng: number; created_at: string }; ts: number }> = [];
+  for (const entry of pointsWithTimestamp) {
+    const distanceKm = haversineDistanceKm(
+      params.current.lat,
+      params.current.lng,
+      entry.pt.lat,
+      entry.pt.lng
+    );
+    if (distanceKm > UNUSUAL_STOP_RADIUS_KM) {
+      break;
+    }
+    stationaryStreak.push(entry);
+  }
 
   let isUnusualStop = false;
   let stoppedMinutes = 0;
-  if (pointsInWindow.length >= 2) {
-    const oldest = pointsInWindow[pointsInWindow.length - 1];
-    const oldestTs = Date.parse(oldest.created_at);
-    if (oldestTs <= cutoffMs) {
-      const allWithinStopRadius = pointsInWindow.every(
-        (pt) =>
-          haversineDistanceKm(
-            params.current.lat,
-            params.current.lng,
-            pt.lat,
-            pt.lng
-          ) <= UNUSUAL_STOP_RADIUS_KM
-      );
-      if (allWithinStopRadius) {
-        isUnusualStop = true;
-        stoppedMinutes = Math.floor((nowMs - oldestTs) / 60_000);
-      }
+  if (stationaryStreak.length >= 2) {
+    const oldestStationary = stationaryStreak[stationaryStreak.length - 1];
+    if (oldestStationary.ts <= cutoffMs) {
+      isUnusualStop = true;
+      stoppedMinutes = Math.floor((nowMs - oldestStationary.ts) / 60_000);
     }
   }
 

@@ -17,6 +17,7 @@ type Vehicle = {
   make: string | null;
   model: string | null;
   color: string | null;
+  registration_number?: string | null;
   is_verified: boolean;
 };
 
@@ -480,6 +481,7 @@ export default function DriverVerificationPage() {
                             vehicle.model,
                             vehicle.vehicle_type,
                             vehicle.color,
+                            vehicle.registration_number,
                           ]
                             .filter(Boolean)
                             .join(" · ")}

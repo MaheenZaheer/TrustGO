@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PageHeading, PaginationControls } from "@/components/portal-ui";
 import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 
@@ -24,18 +25,21 @@ type SafetyAlert = {
   ride_id: string;
   alert_type: string;
   severity: string;
-  latitude: number;
-  longitude: number;
   details: string;
   acknowledged: boolean;
+  acknowledged_at: string | null;
   created_at: string;
 };
+
+const ALERTS_PAGE_SIZE = 10;
 
 export default function AdminSafetyPage() {
   const supabase = useMemo(() => createClient(), []);
   const [incidents, setIncidents] = useState<SosIncident[]>([]);
   const [alerts, setAlerts] = useState<SafetyAlert[]>([]);
   const [statusFilter, setStatusFilter] = useState("all");
+  const [alertFilter, setAlertFilter] = useState<"all" | "open" | "acknowledged">("all");
+  const [alertsPage, setAlertsPage] = useState(1);
   const [resolutionNotes, setResolutionNotes] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState("");
@@ -145,29 +149,43 @@ export default function AdminSafetyPage() {
     }
   }
 
+  const filteredAlerts = useMemo(() => {
+    if (alertFilter === "open") {
+      return alerts.filter((alert) => !alert.acknowledged);
+    }
+    if (alertFilter === "acknowledged") {
+      return alerts.filter((alert) => alert.acknowledged);
+    }
+    return alerts;
+  }, [alerts, alertFilter]);
+
+  const visibleAlerts = filteredAlerts.slice(
+    (alertsPage - 1) * ALERTS_PAGE_SIZE,
+    alertsPage * ALERTS_PAGE_SIZE
+  );
+
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-extrabold text-[#183b38]">
-            Safety & SOS Incidents
-          </h1>
-          <p className="mt-1 text-sm text-[#607a75]">
-            Monitor active SOS emergencies, route deviations, and unusual stops.
-          </p>
-        </div>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="rounded-xl border border-[#d7e6df] bg-white px-3 py-2 text-sm font-medium"
-        >
-          <option value="all">All SOS statuses</option>
-          <option value="active">Active</option>
-          <option value="acknowledged">Acknowledged</option>
-          <option value="resolved">Resolved</option>
-        </select>
-      </header>
+      <PageHeading
+        eyebrow="Journey safety"
+        title="Safety & SOS Incidents"
+        description="Monitor active SOS emergencies, route deviations, and unusual stops."
+        action={
+          <label className="text-xs font-semibold text-[#315b55]">
+            <span className="sr-only">Filter SOS status</span>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="rounded-xl border border-[#d7e6df] bg-white px-3 py-2 text-sm font-medium text-[#183b38]"
+            >
+              <option value="all">All SOS statuses</option>
+              <option value="active">Active</option>
+              <option value="acknowledged">Acknowledged</option>
+              <option value="resolved">Resolved</option>
+            </select>
+          </label>
+        }
+      />
 
       {error && (
         <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
@@ -276,46 +294,80 @@ export default function AdminSafetyPage() {
       </section>
 
       <section className="space-y-3">
-        <h2 className="text-lg font-bold text-[#183b38]">
-          Route Deviation & Stop Alerts
-        </h2>
-        {alerts.length === 0 ? (
-          <p className="rounded-2xl border border-[#dcece5] bg-white p-6 text-sm text-[#607a75]">
-            No safety alerts recorded.
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold text-[#183b38]">
+              Route Deviation & Stop Alerts ({filteredAlerts.length})
+            </h2>
+            <p className="text-xs text-[#607a75]">
+              Automated monitoring alerts raised during ongoing journeys.
+            </p>
+          </div>
+          <label className="text-xs font-semibold text-[#315b55]">
+            <span className="sr-only">Filter safety alerts</span>
+            <select
+              value={alertFilter}
+              onChange={(event) => {
+                setAlertsPage(1);
+                setAlertFilter(event.target.value as "all" | "open" | "acknowledged");
+              }}
+              className="rounded-xl border border-[#d7e6df] bg-white px-3 py-2 text-xs font-semibold text-[#183b38]"
+            >
+              <option value="all">All alerts</option>
+              <option value="open">Open only</option>
+              <option value="acknowledged">Acknowledged</option>
+            </select>
+          </label>
+        </div>
+        {loading ? (
+          <p className="tg-card p-6 text-sm text-[#607a75]">
+            Loading route and stop alerts...
+          </p>
+        ) : filteredAlerts.length === 0 ? (
+          <p className="tg-card p-6 text-sm text-[#607a75]">
+            No route deviation or unusual stop alerts found for this filter.
           </p>
         ) : (
-          <div className="space-y-2.5">
-            {alerts.map((alert) => (
-              <div
-                key={alert.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#dcece5] bg-white p-4 text-sm"
-              >
-                <div>
-                  <span className="font-bold uppercase text-[#078879]">
-                    {alert.alert_type.replace("_", " ")}
-                  </span>{" "}
-                  <span className="text-xs text-[#718c85]">
-                    · Ride {alert.ride_id} ·{" "}
-                    {new Date(alert.created_at).toLocaleString()}
-                  </span>
-                  <p className="mt-1 text-xs text-[#52716c]">{alert.details}</p>
+          <div className="tg-card overflow-hidden">
+            <div className="divide-y divide-[#eaf1ed]">
+              {visibleAlerts.map((alert) => (
+                <div
+                  key={alert.id}
+                  className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm sm:px-5"
+                >
+                  <div className="min-w-0">
+                    <span className="font-bold uppercase text-[#078879]">
+                      {alert.alert_type.replace("_", " ")}
+                    </span>{" "}
+                    <span className="font-mono text-xs text-[#718c85]">
+                      · Ride {alert.ride_id} ·{" "}
+                      {new Date(alert.created_at).toLocaleString()}
+                    </span>
+                    <p className="mt-1 text-xs text-[#52716c]">{alert.details}</p>
+                  </div>
+                  {alert.acknowledged ? (
+                    <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+                      Acknowledged
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === alert.id}
+                      onClick={() => void acknowledgeAlert(alert.id)}
+                      className="rounded-lg border border-[#078879] px-3 py-1.5 text-xs font-semibold text-[#078879] hover:bg-[#e0f2eb] disabled:opacity-50"
+                    >
+                      {busyId === alert.id ? "Saving..." : "Acknowledge"}
+                    </button>
+                  )}
                 </div>
-                {alert.acknowledged ? (
-                  <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
-                    Acknowledged
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    disabled={busyId === alert.id}
-                    onClick={() => void acknowledgeAlert(alert.id)}
-                    className="rounded-lg border border-[#078879] px-3 py-1.5 text-xs font-semibold text-[#078879] hover:bg-[#e0f2eb] disabled:opacity-50"
-                  >
-                    Acknowledge
-                  </button>
-                )}
-              </div>
-            ))}
+              ))}
+            </div>
+            <PaginationControls
+              page={alertsPage}
+              pageSize={ALERTS_PAGE_SIZE}
+              total={filteredAlerts.length}
+              onPageChange={setAlertsPage}
+            />
           </div>
         )}
       </section>
