@@ -31,6 +31,17 @@ type SafetyAlert = {
   created_at: string;
 };
 
+const ALERT_TYPE_LABELS: Record<string, string> = {
+  ride_sos: "Ride SOS",
+  ride_pin_failed: "Ride PIN failed",
+  route_deviation: "Route deviation",
+  unexpected_stop: "Unexpected stop",
+};
+
+function alertTypeLabel(alertType: string) {
+  return ALERT_TYPE_LABELS[alertType] ?? alertType.replaceAll("_", " ");
+}
+
 export default function AdminSafetyPage() {
   const supabase = useMemo(() => createClient(), []);
   const [incidents, setIncidents] = useState<SosIncident[]>([]);
@@ -153,7 +164,7 @@ export default function AdminSafetyPage() {
             Safety & SOS Incidents
           </h1>
           <p className="mt-1 text-sm text-[#607a75]">
-            Monitor active SOS emergencies, route deviations, and unusual stops.
+            Monitor active SOS emergencies, route deviations, and unexpected stops.
           </p>
         </div>
 
@@ -277,7 +288,7 @@ export default function AdminSafetyPage() {
 
       <section className="space-y-3">
         <h2 className="text-lg font-bold text-[#183b38]">
-          Route Deviation & Stop Alerts
+          Journey Safety Alerts
         </h2>
         {alerts.length === 0 ? (
           <p className="rounded-2xl border border-[#dcece5] bg-white p-6 text-sm text-[#607a75]">
@@ -292,7 +303,7 @@ export default function AdminSafetyPage() {
               >
                 <div>
                   <span className="font-bold uppercase text-[#078879]">
-                    {alert.alert_type.replace("_", " ")}
+                    {alertTypeLabel(alert.alert_type)}
                   </span>{" "}
                   <span className="text-xs text-[#718c85]">
                     · Ride {alert.ride_id} ·{" "}

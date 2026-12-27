@@ -194,7 +194,7 @@ export async function POST(request: Request) {
     const createdAlerts: Array<{ alert_type: string; details: string }> = [];
 
     // safety_alerts has no acknowledged boolean. A null acknowledged_at is still open.
-    async function hasOpenAlert(alertType: "route_deviation" | "unusual_stop") {
+    async function hasOpenAlert(alertType: "route_deviation" | "unexpected_stop") {
       const { data: openAlert, error: openAlertError } = await supabase
         .schema("public")
         .from("safety_alerts")
@@ -242,7 +242,7 @@ export async function POST(request: Request) {
     }
 
     if (ride.status === "ongoing" && evaluation.isUnusualStop) {
-      if (!(await hasOpenAlert("unusual_stop"))) {
+      if (!(await hasOpenAlert("unexpected_stop"))) {
         const details = `Unusual stop detected: stationary for ${evaluation.stoppedMinutes} minutes.`;
         const { error: stopErr } = await supabase
           .schema("public")
@@ -250,12 +250,12 @@ export async function POST(request: Request) {
           .insert({
             ride_id: rideId,
             user_id: user.id,
-            alert_type: "unusual_stop",
+            alert_type: "unexpected_stop",
             severity: "warning",
             details,
           });
         if (!stopErr) {
-          createdAlerts.push({ alert_type: "unusual_stop", details });
+          createdAlerts.push({ alert_type: "unexpected_stop", details });
           await supabase.schema("public").from("notifications").insert({
             user_id: ride.passenger_id,
             ride_id: rideId,

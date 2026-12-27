@@ -90,7 +90,7 @@ export async function POST(request: Request) {
       .insert({
         ride_id: rideId,
         user_id: user.id,
-        alert_type: "sos",
+        alert_type: "ride_sos",
         severity: "critical",
         details: notes || `SOS triggered by ${profile.role}`,
       });

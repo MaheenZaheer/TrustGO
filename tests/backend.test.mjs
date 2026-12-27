@@ -2822,7 +2822,7 @@ test("SOS API requires active ride participant and confirms delivery only on DB 
   assert.equal("notes" in recordedIncidents[0], false);
   assert.equal(recordedIncidents[0].user_id, passengerId);
   assert.equal(recordedAlerts.length, 1);
-  assert.equal(recordedAlerts[0].alert_type, "sos");
+  assert.equal(recordedAlerts[0].alert_type, "ride_sos");
   assert.equal(recordedAlerts[0].user_id, passengerId);
   assert.equal("latitude" in recordedAlerts[0], false);
   assert.equal("longitude" in recordedAlerts[0], false);
@@ -3217,7 +3217,7 @@ test("admin safety GET reads only live columns and derives alert state and locat
                   id: "alert-1",
                   ride_id: sosRideId,
                   user_id: userId,
-                  alert_type: "sos",
+                  alert_type: "ride_sos",
                   severity: "critical",
                   details: "Need help",
                   acknowledged_by: adminId,
@@ -3292,6 +3292,7 @@ test("admin safety GET reads only live columns and derives alert state and locat
   assert.equal(incident.triggeredByName, "Ali");
 
   const sosAlert = res.body.data.alerts.find((a) => a.id === "alert-1");
+  assert.equal(sosAlert.alert_type, "ride_sos");
   assert.equal(sosAlert.acknowledged, true);
   assert.equal(sosAlert.latitude, 32.1);
   assert.equal(sosAlert.longitude, 75.2);

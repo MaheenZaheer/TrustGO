@@ -181,6 +181,13 @@ export default function PassengerMap({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layersRef = useRef<L.LayerGroup | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const viewTimerRef = useRef<number | null>(null);
+
+  // Rebuild the map when the pickup or destination coordinates change.
+  const mapKey = `${pickup.lat},${pickup.lng}|${
+    destination ? `${destination.lat},${destination.lng}` : "none"
+  }`;
   const initialCenterRef = useRef<[number, number]>([pickup.lat, pickup.lng]);
   const clickStateRef = useRef<{
     mode: MapSelectionMode;
@@ -201,12 +208,19 @@ export default function PassengerMap({
       center: initialCenterRef.current,
       zoom: 13,
       scrollWheelZoom: true,
+      zoomAnimation: false,
+      fadeAnimation: false,
     });
 
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      attribution:
-        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-    }).addTo(map);
+    const tileLayer = L.tileLayer(
+      "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      {
+        subdomains: "abc",
+        maxZoom: 19,
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      }
+    ).addTo(map);
 
     const layers = L.layerGroup().addTo(map);
 
@@ -218,8 +232,33 @@ export default function PassengerMap({
 
     mapRef.current = map;
     layersRef.current = layers;
+    tileLayerRef.current = tileLayer;
+
+    // The container can start hidden or change size after mount. Recalculate the
+    // map size so Leaflet requests tiles for the real visible area.
+    map.invalidateSize();
+    const sizeTimer = window.setTimeout(() => map.invalidateSize(), 300);
+    const sizeObserver = new ResizeObserver(() => map.invalidateSize());
+    sizeObserver.observe(container);
+
+    map.on("zoomend", () => map.invalidateSize());
+    map.on("moveend", () => map.invalidateSize());
+
+    const handleWindowLoad = () => map.invalidateSize();
+    if (document.readyState === "complete") {
+      handleWindowLoad();
+    } else {
+      window.addEventListener("load", handleWindowLoad);
+    }
 
     return () => {
+      window.clearTimeout(sizeTimer);
+      if (viewTimerRef.current !== null) {
+        window.clearTimeout(viewTimerRef.current);
+        viewTimerRef.current = null;
+      }
+      window.removeEventListener("load", handleWindowLoad);
+      sizeObserver.disconnect();
       map.stop();
       map.closePopup();
       layers.clearLayers();
@@ -227,8 +266,9 @@ export default function PassengerMap({
       map.remove();
       mapRef.current = null;
       layersRef.current = null;
+      tileLayerRef.current = null;
     };
-  }, []);
+  }, [mapKey]);
 
   // Draw the GPS point, pickup, destination, drivers, search radius, and route.
   useEffect(() => {
@@ -340,10 +380,21 @@ export default function PassengerMap({
     } else {
       map.setView([pickup.lat, pickup.lng], 13, { animate: false });
     }
-  }, [pickup, destination, routeCoordinates]);
+
+    // Recalculate the map size and reload tiles after the view changes.
+    if (viewTimerRef.current !== null) {
+      window.clearTimeout(viewTimerRef.current);
+    }
+    viewTimerRef.current = window.setTimeout(() => {
+      viewTimerRef.current = null;
+      map.invalidateSize();
+      tileLayerRef.current?.redraw();
+    }, 0);
+  }, [pickup, destination, routeCoordinates, mapKey]);
 
   return (
     <div
+      key={mapKey}
       ref={containerRef}
       className={`h-full min-h-[380px] w-full ${
         mapSelectionMode !== "none" ? "cursor-crosshair" : ""

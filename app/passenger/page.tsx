@@ -53,6 +53,86 @@ type GeoResult = {
   display_name: string;
 };
 
+async function fetchLocationResults(
+  query: string,
+  signal?: AbortSignal
+): Promise<GeoResult[]> {
+  const params = new URLSearchParams({
+    q: `${query}, Lahore, Punjab, Pakistan`,
+    format: "jsonv2",
+    limit: "5",
+    countrycodes: "pk",
+    viewbox: "74.05,31.80,74.55,31.25",
+    bounded: "1",
+  });
+
+  const response = await fetch(
+    `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+    signal ? { signal } : undefined
+  );
+
+  if (!response.ok) {
+    throw new Error("Location search is temporarily unavailable.");
+  }
+
+  return (await response.json()) as GeoResult[];
+}
+
+function useLocationSuggestions(
+  query: string,
+  lastAppliedQuery: { current: string },
+  setSuggestions: (results: GeoResult[]) => void
+) {
+  const requestIdRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  const cancel = useCallback(() => {
+    requestIdRef.current += 1;
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (controllerRef.current) {
+      controllerRef.current.abort();
+      controllerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    cancel();
+    const trimmed = query.trim();
+    if (trimmed.length < 3 || trimmed === lastAppliedQuery.current) {
+      setSuggestions([]);
+      return;
+    }
+
+    const requestId = requestIdRef.current;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      const controller = new AbortController();
+      controllerRef.current = controller;
+      void fetchLocationResults(trimmed, controller.signal)
+        .then((results) => {
+          if (controllerRef.current !== controller) return;
+          controllerRef.current = null;
+          if (requestIdRef.current !== requestId) return;
+          setSuggestions(results);
+        })
+        .catch(() => {
+          if (controllerRef.current === controller) {
+            controllerRef.current = null;
+          }
+          // Typing searches do not show the error banner.
+        });
+    }, 400);
+
+    return cancel;
+  }, [query, cancel, lastAppliedQuery, setSuggestions]);
+
+  return { requestIdRef, cancel };
+}
+
 export default function PassengerPage() {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -77,6 +157,18 @@ export default function PassengerPage() {
   const [destinationSuggestions, setDestinationSuggestions] = useState<
     GeoResult[]
   >([]);
+  const lastAppliedPickupQuery = useRef(DEFAULT_LAHORE_PICKUP.name);
+  const lastAppliedDestinationQuery = useRef("");
+  const pickupSuggestionControl = useLocationSuggestions(
+    pickupQuery,
+    lastAppliedPickupQuery,
+    setPickupSuggestions
+  );
+  const destinationSuggestionControl = useLocationSuggestions(
+    destinationQuery,
+    lastAppliedDestinationQuery,
+    setDestinationSuggestions
+  );
   const [mapSelectionMode, setMapSelectionMode] = useState<
     "none" | "pickup" | "destination"
   >("none");
@@ -787,25 +879,14 @@ export default function PassengerPage() {
 
     setSearching(kind);
 
+    const control =
+      kind === "pickup" ? pickupSuggestionControl : destinationSuggestionControl;
+    control.cancel();
+    const requestId = control.requestIdRef.current;
+
     try {
-      const params = new URLSearchParams({
-        q: `${query}, Lahore, Punjab, Pakistan`,
-        format: "jsonv2",
-        limit: "5",
-        countrycodes: "pk",
-        viewbox: "74.05,31.80,74.55,31.25",
-        bounded: "1",
-      });
-
-      const response = await fetch(
-        `https://nominatim.openstreetmap.org/search?${params.toString()}`
-      );
-
-      if (!response.ok) {
-        throw new Error("Location search is temporarily unavailable.");
-      }
-
-      const results = (await response.json()) as GeoResult[];
+      const results = await fetchLocationResults(query);
+      if (control.requestIdRef.current !== requestId) return;
       if (!results.length) {
         throw new Error(
           "Location not found in the Lahore area. Try a nearby landmark or click directly on the map."
@@ -820,9 +901,11 @@ export default function PassengerPage() {
         setDestinationSuggestions(results);
       }
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not find this location."
-      );
+      if (control.requestIdRef.current === requestId) {
+        setError(
+          err instanceof Error ? err.message : "Could not find this location."
+        );
+      }
     } finally {
       setSearching("");
     }
@@ -836,10 +919,14 @@ export default function PassengerPage() {
     };
 
     if (kind === "pickup") {
+      lastAppliedPickupQuery.current = result.display_name;
+      pickupSuggestionControl.cancel();
       setPickup(location);
       setPickupQuery(result.display_name);
       setPickupSuggestions([]);
     } else {
+      lastAppliedDestinationQuery.current = result.display_name;
+      destinationSuggestionControl.cancel();
       setDestination(location);
       setDestinationQuery(result.display_name);
       setDestinationSuggestions([]);
@@ -862,10 +949,14 @@ export default function PassengerPage() {
     };
 
     if (kind === "pickup") {
+      lastAppliedPickupQuery.current = address;
+      pickupSuggestionControl.cancel();
       setPickup(chosen);
       setPickupQuery(address);
       setPickupSuggestions([]);
     } else {
+      lastAppliedDestinationQuery.current = address;
+      destinationSuggestionControl.cancel();
       setDestination(chosen);
       setDestinationQuery(address);
       setDestinationSuggestions([]);
@@ -1705,7 +1796,7 @@ export default function PassengerPage() {
                       className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
                     >
                       <span className="font-bold uppercase">
-                        {alert.alert_type.replace("_", " ")}:
+                        {alert.alert_type.replaceAll("_", " ")}:
                       </span>{" "}
                       {alert.details}
                     </div>
