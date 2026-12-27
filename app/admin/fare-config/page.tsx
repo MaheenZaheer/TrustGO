@@ -128,7 +128,7 @@ export default function FareConfigurationPage() {
       )}
 
       {loading ? (
-        <p className="rounded-2xl border border-[#dcece5] bg-white p-6 text-sm text-[#607a75]">
+        <p className="rounded-2xl border border-[#E2EAEC] bg-white p-6 text-sm text-[#52645F]">
           Loading fare configuration...
         </p>
       ) : (
@@ -142,11 +142,11 @@ export default function FareConfigurationPage() {
               }}
               className="tg-card p-5"
             >
-              <h2 className="text-lg font-bold text-[#183b38]">
+              <h2 className="text-lg font-bold text-[#010202]">
                 {configuration.ride_category}
               </h2>
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <label className="text-sm font-semibold text-[#315b55]">
+                <label className="text-sm font-semibold text-[#1B554B]">
                   Base fare (PKR)
                   <input
                     type="number"
@@ -162,10 +162,10 @@ export default function FareConfigurationPage() {
                         event.target.value
                       )
                     }
-                    className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal"
+                    className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 font-normal"
                   />
                 </label>
-                <label className="text-sm font-semibold text-[#315b55]">
+                <label className="text-sm font-semibold text-[#1B554B]">
                   Per kilometre (PKR)
                   <input
                     type="number"
@@ -181,14 +181,14 @@ export default function FareConfigurationPage() {
                         event.target.value
                       )
                     }
-                    className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal"
+                    className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 font-normal"
                   />
                 </label>
               </div>
               <button
                 type="submit"
                 disabled={savingCategory !== ""}
-                className="mt-4 rounded-xl bg-[#078879] px-4 py-2 text-sm font-bold text-white hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-60"
+                className="mt-4 rounded-xl bg-[#1B554B] px-4 py-2 text-sm font-bold text-white hover:bg-[#123F37] disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {savingCategory === configuration.ride_category
                   ? "Saving..."

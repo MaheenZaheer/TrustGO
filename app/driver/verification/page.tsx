@@ -367,20 +367,20 @@ export default function DriverVerificationPage() {
   const selectedVehicle = data?.vehicles.find((v) => v.id === vehicleId) ?? null;
 
   return (
-    <main className="min-h-screen bg-[#f7fbf9] text-[#183b38]">
-      <header className="border-b border-[#dcece5] bg-white">
+    <main className="min-h-screen bg-[#F7FAF9] text-[#010202]">
+      <header className="border-b border-[#E2EAEC] bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
           <div className="flex items-center gap-3">
             <Link href="/" className="text-xl font-extrabold tracking-tight">
-              Trust<span className="text-[#078879]">GO</span>
+              Trust<span className="text-[#1B554B]">GO</span>
             </Link>
-            <span className="rounded-full bg-[#e0f2eb] px-3 py-0.5 text-xs font-bold text-[#078879]">
+            <span className="rounded-full bg-[#E7F7F2] px-3 py-0.5 text-xs font-bold text-[#1B554B]">
               Driver Verification
             </span>
           </div>
           <Link
             href="/driver"
-            className="rounded-xl border border-[#d7e6df] px-4 py-2 text-xs font-semibold text-[#315b55] transition hover:bg-[#f2f9f6]"
+            className="rounded-xl border border-[#D7E3E5] px-4 py-2 text-xs font-semibold text-[#1B554B] transition hover:bg-[#F1F8F7]"
           >
             ← Back to Driver Portal
           </Link>
@@ -393,18 +393,18 @@ export default function DriverVerificationPage() {
             <h1 className="text-2xl font-extrabold tracking-tight sm:text-3xl">
               Driver Document Verification
             </h1>
-            <p className="mt-1.5 max-w-2xl text-sm leading-6 text-[#607a75]">
+            <p className="mt-1.5 max-w-2xl text-sm leading-6 text-[#52645F]">
               Submit your identity and vehicle documents for TrustGO administrator review.
               Files are encrypted in private storage and accessed only via 60-second signed links.
             </p>
           </div>
 
           {data && !loading && (
-            <div className="rounded-2xl border border-[#dcece5] bg-white px-4 py-3 text-right shadow-sm">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-[#607a75]">
+            <div className="rounded-2xl border border-[#E2EAEC] bg-white px-4 py-3 text-right shadow-sm">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-[#52645F]">
                 Required Progress
               </p>
-              <p className="mt-0.5 text-lg font-extrabold text-[#078879]">
+              <p className="mt-0.5 text-lg font-extrabold text-[#1B554B]">
                 {uploadedRequiredCount} / {REQUIRED_DRIVER_DOCUMENT_TYPES.length} Complete
               </p>
             </div>
@@ -422,7 +422,7 @@ export default function DriverVerificationPage() {
         {message && (
           <div
             role="status"
-            className="rounded-xl border border-[#b8ddd0] bg-[#e0f2eb] p-4 text-sm font-medium text-[#066e62]"
+            className="rounded-xl border border-[#B7E9DC] bg-[#E7F7F2] p-4 text-sm font-medium text-[#123F37]"
           >
             {message}
           </div>
@@ -433,7 +433,7 @@ export default function DriverVerificationPage() {
             {Array.from({ length: 4 }, (_, i) => (
               <div
                 key={i}
-                className="h-36 animate-pulse rounded-2xl border border-[#dcece5] bg-white"
+                className="h-36 animate-pulse rounded-2xl border border-[#E2EAEC] bg-white"
               />
             ))}
           </div>
@@ -441,9 +441,9 @@ export default function DriverVerificationPage() {
           <>
             {/* Status & Vehicle Summary */}
             <section className="grid gap-5 lg:grid-cols-2">
-              <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <div className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
                 <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold uppercase tracking-wider text-[#607a75]">
+                  <h2 className="text-sm font-bold uppercase tracking-wider text-[#52645F]">
                     Application Status
                   </h2>
                   <span
@@ -464,7 +464,7 @@ export default function DriverVerificationPage() {
                 </div>
 
                 {!currentApplication && (
-                  <p className="mt-3 text-sm leading-6 text-[#52716c]">
+                  <p className="mt-3 text-sm leading-6 text-[#52645F]">
                     Upload your first document below to start your verification application.
                     Driver availability remains disabled until an administrator approves your documents and vehicle.
                   </p>
@@ -480,16 +480,16 @@ export default function DriverVerificationPage() {
                 )}
 
                 {currentApplication?.status === "pending" && (
-                  <div className="mt-3 space-y-2 text-sm text-[#52716c]">
+                  <div className="mt-3 space-y-2 text-sm text-[#52645F]">
                     <p>
                       Submitted{" "}
-                      <span className="font-semibold text-[#183b38]">
+                      <span className="font-semibold text-[#010202]">
                         {new Date(currentApplication.submitted_at).toLocaleString()}
                       </span>
                       .
                     </p>
                     {missingTypes.length === 0 ? (
-                      <p className="rounded-xl bg-[#e0f2eb] p-3 text-xs font-semibold text-[#066e62]">
+                      <p className="rounded-xl bg-[#E7F7F2] p-3 text-xs font-semibold text-[#123F37]">
                         All 6 required documents are uploaded and awaiting administrator review.
                       </p>
                     ) : (
@@ -527,8 +527,8 @@ export default function DriverVerificationPage() {
                 )}
               </div>
 
-              <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
-                <h2 className="text-sm font-bold uppercase tracking-wider text-[#607a75]">
+              <div className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
+                <h2 className="text-sm font-bold uppercase tracking-wider text-[#52645F]">
                   Application Vehicle
                 </h2>
                 {data.vehicles.length === 0 ? (
@@ -552,7 +552,7 @@ export default function DriverVerificationPage() {
                         currentApplication?.status === "pending" ||
                         currentApplication?.status === "approved"
                       }
-                      className="w-full rounded-xl border border-[#d7e6df] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#183b38] outline-none focus:border-[#078879] disabled:bg-[#f2f9f6] disabled:text-[#607a75]"
+                      className="w-full rounded-xl border border-[#D7E3E5] bg-white px-3.5 py-2.5 text-sm font-semibold text-[#010202] outline-none focus:border-[#1B554B] disabled:bg-[#F1F8F7] disabled:text-[#52645F]"
                     >
                       {data.vehicles.map((vehicle) => (
                         <option key={vehicle.id} value={vehicle.id}>
@@ -569,10 +569,10 @@ export default function DriverVerificationPage() {
                       ))}
                     </select>
                     {selectedVehicle && (
-                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#f7fbf9] px-3.5 py-2.5 text-xs text-[#52716c]">
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F7FAF9] px-3.5 py-2.5 text-xs text-[#52645F]">
                         <span>
                           Category:{" "}
-                          <strong className="text-[#183b38]">
+                          <strong className="text-[#010202]">
                             {selectedVehicle.vehicle_type || "Standard"}
                           </strong>
                         </span>
@@ -602,7 +602,7 @@ export default function DriverVerificationPage() {
                     <h2 className="text-lg font-extrabold">
                       Verification Documents
                     </h2>
-                    <p className="text-xs text-[#607a75]">
+                    <p className="text-xs text-[#52645F]">
                       Drag and drop or select files (JPEG, PNG, WebP; PDF allowed for identity & registration; max 10 MB).
                     </p>
                   </div>
@@ -637,19 +637,19 @@ export default function DriverVerificationPage() {
                         }}
                         className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-sm transition ${
                           isDragging
-                            ? "border-[#078879] bg-[#e0f2eb]/30 ring-2 ring-[#078879]/20"
+                            ? "border-[#1B554B] bg-[#E7F7F2]/30 ring-2 ring-[#1B554B]/20"
                             : latestDoc
-                              ? "border-[#b8ddd0]"
-                              : "border-[#dcece5]"
+                              ? "border-[#B7E9DC]"
+                              : "border-[#E2EAEC]"
                         }`}
                       >
                         <div>
                           <div className="flex items-start justify-between gap-2">
                             <div>
-                              <h3 className="text-sm font-bold text-[#183b38]">
+                              <h3 className="text-sm font-bold text-[#010202]">
                                 {DRIVER_DOCUMENT_LABELS[documentType]}
                               </h3>
-                              <p className="mt-0.5 text-[11px] text-[#607a75]">
+                              <p className="mt-0.5 text-[11px] text-[#52645F]">
                                 {isImageOnly
                                   ? "Accepted: JPEG, PNG, WebP"
                                   : "Accepted: PDF, JPEG, PNG, WebP"}
@@ -663,7 +663,7 @@ export default function DriverVerificationPage() {
                               <span
                                 className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
                                   isRequired
-                                    ? "bg-[#e0f2eb] text-[#078879]"
+                                    ? "bg-[#E7F7F2] text-[#1B554B]"
                                     : "bg-gray-100 text-gray-600"
                                 }`}
                               >
@@ -691,24 +691,24 @@ export default function DriverVerificationPage() {
 
                           {/* Upload Progress & File Details */}
                           {uploadState && (
-                            <div className="mt-3 rounded-xl bg-[#f7fbf9] p-3 text-xs">
+                            <div className="mt-3 rounded-xl bg-[#F7FAF9] p-3 text-xs">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="truncate font-semibold text-[#183b38]">
+                                <span className="truncate font-semibold text-[#010202]">
                                   {uploadState.fileName}
                                 </span>
-                                <span className="shrink-0 text-[#607a75]">
+                                <span className="shrink-0 text-[#52645F]">
                                   {formatBytes(uploadState.fileSize)}
                                 </span>
                               </div>
                               {uploadState.status === "uploading" && (
                                 <div className="mt-2">
-                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#dcece5]">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#E2EAEC]">
                                     <div
-                                      className="h-full bg-[#078879] transition-all"
+                                      className="h-full bg-[#1B554B] transition-all"
                                       style={{ width: `${uploadState.progress}%` }}
                                     />
                                   </div>
-                                  <p className="mt-1 text-[11px] text-[#078879]">
+                                  <p className="mt-1 text-[11px] text-[#1B554B]">
                                     Uploading… {uploadState.progress}%
                                   </p>
                                 </div>
@@ -732,10 +732,10 @@ export default function DriverVerificationPage() {
                             className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed px-4 py-4 text-center text-xs transition ${
                               uploadingType
                                 ? "cursor-not-allowed border-gray-200 bg-gray-50 text-gray-400"
-                                : "border-[#b8ddd0] bg-[#f7fbf9] text-[#315b55] hover:border-[#078879] hover:bg-[#e0f2eb]/40"
+                                : "border-[#B7E9DC] bg-[#F7FAF9] text-[#1B554B] hover:border-[#1B554B] hover:bg-[#E7F7F2]/40"
                             }`}
                           >
-                            <span className="font-bold text-[#078879]">
+                            <span className="font-bold text-[#1B554B]">
                               {isUploadingThis
                                 ? "Uploading to secure storage…"
                                 : latestDoc
@@ -744,7 +744,7 @@ export default function DriverVerificationPage() {
                                     : "Replace uploaded file"
                                   : "Drop file here or click to browse"}
                             </span>
-                            <span className="mt-0.5 text-[11px] text-[#718c85]">
+                            <span className="mt-0.5 text-[11px] text-[#687A75]">
                               Max 10 MB · Private encrypted storage
                             </span>
                             <input
@@ -773,11 +773,11 @@ export default function DriverVerificationPage() {
             )}
 
             {currentApplication?.status === "draft" && (
-              <section className="rounded-2xl border border-[#b8ddd0] bg-white p-5 shadow-sm">
+              <section className="rounded-2xl border border-[#B7E9DC] bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h2 className="text-base font-extrabold">Ready to request review?</h2>
-                    <p className="mt-1 text-sm text-[#607a75]">
+                    <p className="mt-1 text-sm text-[#52645F]">
                       {missingTypes.length === 0
                         ? "All six required document types are present. Check them, then submit when you are ready."
                         : `Upload ${missingTypes.length} more required ${missingTypes.length === 1 ? "document type" : "document types"} to continue.`}
@@ -787,12 +787,12 @@ export default function DriverVerificationPage() {
                     type="button"
                     disabled={missingTypes.length > 0 || Boolean(uploadingType) || submitting}
                     onClick={() => setConfirmSubmit(true)}
-                    className="rounded-xl bg-[#078879] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-xl bg-[#1B554B] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#123F37] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     Submit Application for Review
                   </button>
                 </div>
-                <p className="mt-3 text-xs text-[#607a75]">
+                <p className="mt-3 text-xs text-[#52645F]">
                   Online availability stays locked until an administrator approves your application and verifies the vehicle.
                 </p>
               </section>
@@ -800,29 +800,29 @@ export default function DriverVerificationPage() {
 
             {/* Submitted Documents List with Signed URL Access */}
             {data.documents.length > 0 && (
-              <section className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <section className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-lg font-extrabold">
                       Submitted Documents ({data.documents.length})
                     </h2>
-                    <p className="text-xs text-[#607a75]">
+                    <p className="text-xs text-[#52645F]">
                       Open your submitted files using temporary 60-second signed links.
                     </p>
                   </div>
                 </div>
 
-                <ul className="mt-4 divide-y divide-[#eef5f2] rounded-xl border border-[#e3eee9]">
+                <ul className="mt-4 divide-y divide-[#eef5f2] rounded-xl border border-[#E2EAEC]">
                   {data.documents.map((document) => (
                     <li
                       key={document.id}
                       className="flex flex-wrap items-center justify-between gap-3 p-3.5 text-sm"
                     >
                       <div>
-                        <p className="font-bold text-[#183b38]">
+                        <p className="font-bold text-[#010202]">
                           {DRIVER_DOCUMENT_LABELS[document.document_type]}
                         </p>
-                        <p className="mt-0.5 text-xs text-[#607a75]">
+                        <p className="mt-0.5 text-xs text-[#52645F]">
                           {document.content_type} · {formatBytes(document.size_bytes)} ·{" "}
                           {new Date(document.created_at).toLocaleString()}
                         </p>
@@ -832,7 +832,7 @@ export default function DriverVerificationPage() {
                         type="button"
                         disabled={openingDocId === document.id}
                         onClick={() => void openDocument(document)}
-                        className="rounded-lg border border-[#078879] px-3 py-1.5 text-xs font-bold text-[#078879] transition hover:bg-[#e0f2eb] disabled:opacity-50"
+                        className="rounded-lg border border-[#1B554B] px-3 py-1.5 text-xs font-bold text-[#1B554B] transition hover:bg-[#E7F7F2] disabled:opacity-50"
                       >
                         {openingDocId === document.id ? "Opening preview…" : "Preview securely"}
                       </button>
@@ -852,10 +852,10 @@ export default function DriverVerificationPage() {
             aria-labelledby="submit-verification-title"
             className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
           >
-            <h2 id="submit-verification-title" className="text-lg font-extrabold text-[#183b38]">
+            <h2 id="submit-verification-title" className="text-lg font-extrabold text-[#010202]">
               Submit application for review?
             </h2>
-            <p className="mt-2 text-sm leading-6 text-[#607a75]">
+            <p className="mt-2 text-sm leading-6 text-[#52645F]">
               TrustGO administrators will review your six required documents and vehicle. After submission, you cannot replace documents until an administrator makes a decision. You must remain offline until approval.
             </p>
             <div className="mt-5 flex justify-end gap-2">
@@ -863,7 +863,7 @@ export default function DriverVerificationPage() {
                 type="button"
                 disabled={submitting}
                 onClick={() => setConfirmSubmit(false)}
-                className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55] disabled:opacity-50"
+                className="rounded-xl border border-[#D7E3E5] px-4 py-2.5 text-sm font-semibold text-[#1B554B] disabled:opacity-50"
               >
                 Keep editing
               </button>
@@ -871,7 +871,7 @@ export default function DriverVerificationPage() {
                 type="button"
                 disabled={submitting || missingTypes.length > 0 || Boolean(uploadingType)}
                 onClick={() => void submitApplication()}
-                className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+                className="rounded-xl bg-[#1B554B] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
               >
                 {submitting ? "Submitting…" : "Confirm submission"}
               </button>

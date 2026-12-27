@@ -92,7 +92,7 @@ export default function AdminRidesPage() {
       />
 
       <section aria-label="Ride filters" className="tg-card mb-5 grid gap-3 p-4 sm:grid-cols-2">
-        <label className="text-sm font-semibold text-[#315b55]">
+        <label className="text-sm font-semibold text-[#1B554B]">
           Search ride ID or passenger/driver name or email
           <input
             value={search}
@@ -101,11 +101,11 @@ export default function AdminRidesPage() {
               setSearch(event.target.value);
             }}
             maxLength={100}
-            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
+            className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 font-normal outline-none focus:border-[#1B554B]"
             placeholder="Search ride records"
           />
         </label>
-        <label className="text-sm font-semibold text-[#315b55]">
+        <label className="text-sm font-semibold text-[#1B554B]">
           Ride status
           <select
             value={status}
@@ -113,7 +113,7 @@ export default function AdminRidesPage() {
               setPage(1);
               setStatus(event.target.value);
             }}
-            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
+            className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 font-normal outline-none focus:border-[#1B554B]"
           >
             <option value="all">All statuses</option>
             {STATUSES.map((rideStatus) => (
@@ -147,7 +147,7 @@ export default function AdminRidesPage() {
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
-                  <h2 className="break-all font-bold text-[#183b38]">
+                  <h2 className="break-all font-bold text-[#010202]">
                     Ride {ride.id}
                   </h2>
                   <span
@@ -158,7 +158,7 @@ export default function AdminRidesPage() {
                     {getStatusLabel(ride.status)}
                   </span>
                 </div>
-                <p className="font-extrabold text-[#078879]">
+                <p className="font-extrabold text-[#1B554B]">
                   PKR {Number(ride.final_fare ?? 0).toLocaleString()}
                 </p>
               </div>

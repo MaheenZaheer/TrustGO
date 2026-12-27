@@ -281,20 +281,20 @@ export default function AdminDriversPage() {
       {reviewNotifications.length > 0 && (
         <section
           aria-label="Driver application notifications"
-          className="mb-5 rounded-2xl border border-[#b8ddd0] bg-[#f0faf5] p-4"
+          className="mb-5 rounded-2xl border border-[#B7E9DC] bg-[#f0faf5] p-4"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-bold text-[#183b38]">
+              <h2 className="text-sm font-bold text-[#010202]">
                 {reviewNotifications.length} application notification{reviewNotifications.length === 1 ? "" : "s"}
               </h2>
-              <p className="mt-1 text-xs text-[#52716c]">
+              <p className="mt-1 text-xs text-[#52645F]">
                 Recent TrustGO inbox alerts include applications ready for review.
               </p>
             </div>
             <Link
               href="/admin/drivers"
-              className="rounded-lg bg-[#078879] px-3 py-2 text-xs font-bold text-white hover:bg-[#066e62]"
+              className="rounded-lg bg-[#1B554B] px-3 py-2 text-xs font-bold text-white hover:bg-[#123F37]"
             >
               Review applications
             </Link>
@@ -302,9 +302,9 @@ export default function AdminDriversPage() {
           <ul className="mt-3 space-y-2">
             {reviewNotifications.slice(0, 3).map((notification) => (
               <li key={notification.id} className="rounded-xl bg-white/80 p-3 text-xs">
-                <p className="font-semibold text-[#183b38]">{notification.title}</p>
-                <p className="mt-0.5 text-[#52716c]">{notification.message}</p>
-                <time className="mt-1 block text-[10px] text-[#718c85]">
+                <p className="font-semibold text-[#010202]">{notification.title}</p>
+                <p className="mt-0.5 text-[#52645F]">{notification.message}</p>
+                <time className="mt-1 block text-[10px] text-[#687A75]">
                   {new Date(notification.created_at).toLocaleString()}
                 </time>
               </li>
@@ -342,7 +342,7 @@ export default function AdminDriversPage() {
           }}
           maxLength={100}
           placeholder="Search name, email or phone"
-          className="min-w-0 flex-1 rounded-xl border border-[#d7e6df] bg-white px-3 py-2 text-sm sm:min-w-64"
+          className="min-w-0 flex-1 rounded-xl border border-[#D7E3E5] bg-white px-3 py-2 text-sm sm:min-w-64"
         />
         {(
           [

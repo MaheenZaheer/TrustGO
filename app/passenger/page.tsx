@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { readApiResponse } from "@/lib/api/client";
+import { PortalIcon } from "@/components/portal-ui";
 import { createClient } from "@/lib/supabase/client";
 import {
   formatRelativeTime,
@@ -33,7 +34,7 @@ import {
 const PassengerMap = dynamic(() => import("./PassengerMap"), {
   ssr: false,
   loading: () => (
-    <div className="flex h-[420px] items-center justify-center rounded-2xl bg-[#e0f2eb] text-sm font-medium text-[#52716c]">
+    <div className="flex h-[420px] items-center justify-center rounded-2xl bg-[#E7F7F2] text-sm font-medium text-[#52645F]">
       Loading interactive Lahore map...
     </div>
   ),
@@ -1399,8 +1400,8 @@ export default function PassengerPage() {
 
   if (accountLoading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] text-[#183b38]">
-        <p className="text-sm font-semibold text-[#607a75]">
+      <main className="flex min-h-screen items-center justify-center bg-[#F7FAF9] text-[#010202]">
+        <p className="text-sm font-semibold text-[#52645F]">
           Loading Passenger Dashboard...
         </p>
       </main>
@@ -1422,29 +1423,29 @@ export default function PassengerPage() {
           : "Back to Login";
 
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] px-4 text-[#183b38]">
-        <div className="w-full max-w-md rounded-2xl border border-[#dcece5] bg-white p-6 text-center shadow-sm">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#078879]">
+      <main className="flex min-h-screen items-center justify-center bg-[#F7FAF9] px-4 text-[#010202]">
+        <div className="w-full max-w-md rounded-2xl border border-[#E2EAEC] bg-white p-6 text-center shadow-sm">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#1B554B]">
             TrustGO Role Protection
           </p>
           <h1 className="mt-2 text-xl font-extrabold">
             Passenger Dashboard Access
           </h1>
-          <p role="alert" className="mt-2 text-sm leading-6 text-[#607a75]">
+          <p role="alert" className="mt-2 text-sm leading-6 text-[#52645F]">
             {accountError ||
               `Only passenger accounts can book rides here. Your signed-in account is registered as "${accountRole ?? "unknown"}".`}
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-3">
             <Link
               href={portalHref}
-              className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#066e62]"
+              className="rounded-xl bg-[#1B554B] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#123F37]"
             >
               {portalLabel}
             </Link>
             <button
               type="button"
               onClick={handleLogout}
-              className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55] hover:bg-[#f2f9f6]"
+              className="rounded-xl border border-[#D7E3E5] px-4 py-2.5 text-sm font-semibold text-[#1B554B] hover:bg-[#F1F8F7]"
             >
               Log out
             </button>
@@ -1455,46 +1456,34 @@ export default function PassengerPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f7fbf9] text-[#183b38] md:flex">
-      <aside className="w-full shrink-0 border-b border-[#dcece5] bg-white p-5 md:min-h-screen md:w-64 md:border-b-0 md:border-r md:flex md:flex-col">
-        <div>
-          <Link href="/" className="text-2xl font-extrabold tracking-tight">
-            Trust<span className="text-[#078879]">GO</span>
+    <div className="min-h-screen bg-[#F7FAF9] text-[#010202] md:flex">
+      <aside className="tg-mobile-nav tg-passenger-sidebar fixed inset-x-0 bottom-0 z-40 shrink-0 border-t border-[#E2EAEC] bg-white/95 p-2 shadow-[0_-8px_30px_rgba(1,2,2,0.08)] backdrop-blur md:sticky md:top-0 md:h-screen md:w-64 md:border-r md:border-t-0 md:border-white/10 md:bg-[#123F37] md:p-5 md:shadow-xl md:flex md:flex-col md:text-white">
+        <div className="hidden md:block">
+          <Link href="/" className="text-2xl font-extrabold tracking-tight md:text-white">
+            Trust<span className="text-[#1B554B] md:text-[#24B491]">GO</span>
           </Link>
-          <p className="mt-1 text-xs text-[#718c85]">
+          <p className="mt-1 text-xs text-[#687A75]">
             Safer Rides. Brighter Journeys.
           </p>
           {userEmail && (
-            <p className="mt-3 truncate rounded-lg bg-[#f2f9f6] px-3 py-1.5 text-xs font-medium text-[#315b55]">
+            <p className="mt-3 truncate rounded-lg bg-[#F1F8F7] px-3 py-1.5 text-xs font-medium text-[#1B554B] md:bg-white/10 md:text-white/75">
               {userEmail}
             </p>
           )}
         </div>
 
-        <nav className="mt-6 flex gap-2 overflow-x-auto pb-1 md:mt-8 md:flex-col md:overflow-visible md:pb-0">
-          <Link
-            href="/passenger"
-            className="shrink-0 rounded-xl bg-[#d9f0e9] px-4 py-3 text-sm font-semibold text-[#078879]"
-          >
-            ↗ Book a Ride
-          </Link>
-          <Link
-            href="/passenger/rides"
-            className="shrink-0 rounded-xl px-4 py-3 text-sm font-medium text-[#315b55] transition hover:bg-[#e0f2eb]"
-          >
-            ◷ My Rides
-          </Link>
-          <Link
-            href="/login"
-            className="shrink-0 rounded-xl px-4 py-3 text-sm font-medium text-[#315b55] transition hover:bg-[#e0f2eb]"
-          >
-            Sign in to a driver account
-          </Link>
+        <nav aria-label="Passenger navigation" className="grid grid-cols-6 gap-0.5 md:mt-8 md:flex md:flex-col md:gap-2">
+          <Link href="/passenger" aria-current="page" className="tg-nav-link flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-center text-[9px] font-semibold md:min-h-12 md:flex-row md:justify-start md:gap-3 md:px-4 md:text-sm"><PortalIcon name="map-pin" className="h-5 w-5" /><span>Book ride</span></Link>
+          <Link href="/passenger/rides" className="tg-nav-link flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-center text-[9px] font-semibold md:min-h-12 md:flex-row md:justify-start md:gap-3 md:px-4 md:text-sm"><PortalIcon name="history" className="h-5 w-5" /><span>My rides</span></Link>
+          <a href="#safety-center" className="tg-nav-link flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-center text-[9px] font-semibold md:min-h-12 md:flex-row md:justify-start md:gap-3 md:px-4 md:text-sm"><PortalIcon name="shield" className="h-5 w-5" /><span>Safety</span></a>
+          <a href="#trusted-contacts" className="tg-nav-link flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-center text-[9px] font-semibold md:min-h-12 md:flex-row md:justify-start md:gap-3 md:px-4 md:text-sm"><PortalIcon name="users" className="h-5 w-5" /><span>Contacts</span></a>
+          <a href="#passenger-profile" className="tg-nav-link flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-center text-[9px] font-semibold md:min-h-12 md:flex-row md:justify-start md:gap-3 md:px-4 md:text-sm"><PortalIcon name="user" className="h-5 w-5" /><span>Profile</span></a>
+          <button type="button" onClick={handleLogout} className="tg-nav-link flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-[9px] font-semibold md:hidden"><PortalIcon name="logout" className="h-5 w-5" /><span>Log out</span></button>
         </nav>
 
-        <div className="mt-auto hidden rounded-2xl bg-[#e0f2eb] p-4 md:block">
-          <p className="text-sm font-bold text-[#183b38]">Your safety matters</p>
-          <p className="mt-1 text-xs leading-5 text-[#52716c]">
+        <div className="mt-auto hidden rounded-2xl bg-[#E7F7F2] p-4 md:block">
+          <p className="text-sm font-bold text-[#010202]">Your safety matters</p>
+          <p className="mt-1 text-xs leading-5 text-[#52645F]">
             Live GPS nearby drivers, transparent fares, and verified ride tracking.
           </p>
         </div>
@@ -1502,22 +1491,22 @@ export default function PassengerPage() {
         <button
           type="button"
           onClick={handleLogout}
-          className="mt-4 w-full rounded-xl border border-[#d7e6df] px-4 py-2.5 text-left text-sm font-semibold text-[#315b55] transition hover:border-[#078879] hover:bg-[#f7fbf9]"
+          className="mt-4 hidden w-full rounded-xl border border-[#D7E3E5] px-4 py-2.5 text-left text-sm font-semibold text-[#1B554B] transition hover:border-[#1B554B] hover:bg-[#F7FAF9] md:block"
         >
           Log out
         </button>
       </aside>
 
-      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+      <main className="min-w-0 flex-1 px-4 pb-24 pt-4 sm:px-6 sm:pt-6 md:pb-8 lg:px-8 lg:pt-8">
         <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#078879]">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#1B554B]">
               Passenger Dashboard
             </p>
             <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">
               Book your ride
             </h1>
-            <p className="mt-1 text-sm text-[#607a75]">
+            <p className="mt-1 text-sm text-[#52645F]">
               View nearby online drivers in real time, compare distance-based fares, and track your booking live.
             </p>
           </div>
@@ -1527,17 +1516,23 @@ export default function PassengerPage() {
               type="button"
               onClick={() => requestBrowserLocation(true)}
               disabled={locationLoading}
-              className="rounded-xl border border-[#cce8df] bg-white px-4 py-2.5 text-xs font-semibold text-[#078879] shadow-sm transition hover:bg-[#e0f2eb] disabled:opacity-60"
+              className="rounded-xl border border-[#CDEFE5] bg-white px-4 py-2.5 text-xs font-semibold text-[#1B554B] shadow-sm transition hover:bg-[#E7F7F2] disabled:opacity-60"
             >
               {locationLoading ? "Locating GPS..." : "📍 Use my current location"}
             </button>
 
             <Link
               href="/passenger/rides"
-              className="rounded-xl bg-[#078879] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#066e62]"
+              className="rounded-xl bg-[#1B554B] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:bg-[#123F37]"
             >
               View Booking History
             </Link>
+            <a href="#notifications" className="relative inline-flex min-h-10 items-center gap-2 rounded-xl border border-[#E2EAEC] bg-white px-3 py-2 text-xs font-semibold text-[#1B554B] shadow-sm transition hover:border-[#74AEED]">
+              <span aria-hidden="true" className="grid h-6 w-6 place-items-center rounded-lg bg-[#EAF3FE] text-[#2465A8]">N</span>
+              <span className="hidden sm:inline">Notifications</span>
+              {notifications.some((notification) => !notification.is_read) && <span aria-label="Unread notifications" className="h-2 w-2 rounded-full bg-[#24B491]" />}
+            </a>
+            {userEmail && <div className="hidden max-w-44 items-center gap-2 rounded-xl border border-[#E2EAEC] bg-white px-3 py-2 sm:flex"><span aria-hidden="true" className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-[#E7F7F2] text-xs font-bold text-[#1B554B]">{userEmail.slice(0, 1).toUpperCase()}</span><span className="truncate text-xs font-semibold text-[#455559]">{userEmail}</span></div>}
           </div>
         </header>
 
@@ -1562,7 +1557,7 @@ export default function PassengerPage() {
         {message && (
           <div
             role="status"
-            className="mb-4 break-words rounded-xl border border-[#b8ddd0] bg-[#e0f2eb] p-4 text-sm font-medium text-[#066e62]"
+            className="mb-4 break-words rounded-xl border border-[#B7E9DC] bg-[#E7F7F2] p-4 text-sm font-medium text-[#123F37]"
           >
             {message}
           </div>
@@ -1570,10 +1565,10 @@ export default function PassengerPage() {
 
         {/* Active Ride Live Tracker */}
         {activeRide && (
-          <section className="mb-6 rounded-2xl border border-[#b8ddd0] bg-white p-5 shadow-sm">
+          <section className="mb-6 rounded-2xl border border-[#B7E9DC] bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                   Live Booking Status
                 </p>
                 <h2 className="mt-0.5 text-lg font-extrabold">
@@ -1582,7 +1577,7 @@ export default function PassengerPage() {
                     activeRide.final_fare ?? activeRide.estimated_fare
                   )}
                 </h2>
-                <p className="mt-0.5 text-xs text-[#718c85]">
+                <p className="mt-0.5 text-xs text-[#687A75]">
                   Booking ID: <span className="font-mono">{activeRide.id}</span>
                 </p>
               </div>
@@ -1628,8 +1623,8 @@ export default function PassengerPage() {
                     key={step.key}
                     className={`rounded-xl border px-2 py-2 ${
                       reached
-                        ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
-                        : "border-[#e6efeb] bg-[#f7fbf9] text-[#8aa099]"
+                        ? "border-[#1B554B] bg-[#E7F7F2] text-[#1B554B]"
+                        : "border-[#e6efeb] bg-[#F7FAF9] text-[#8aa099]"
                     }`}
                   >
                     {step.label}
@@ -1639,9 +1634,9 @@ export default function PassengerPage() {
             </div>
 
             <div className="mt-4 grid gap-4 md:grid-cols-2">
-              <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-3.5 text-sm">
+              <div className="space-y-1.5 rounded-xl bg-[#F7FAF9] p-3.5 text-sm">
                 <p className="break-words">
-                  <span className="font-semibold text-[#078879]">Pickup:</span>{" "}
+                  <span className="font-semibold text-[#1B554B]">Pickup:</span>{" "}
                   {activeRide.pickup_address}
                 </p>
                 <p className="break-words">
@@ -1650,7 +1645,7 @@ export default function PassengerPage() {
                   </span>{" "}
                   {activeRide.destination_address}
                 </p>
-                <p className="text-xs text-[#607a75]">
+                <p className="text-xs text-[#52645F]">
                   Distance:{" "}
                   {activeRide.distance_km != null
                     ? `${activeRide.distance_km} km`
@@ -1667,11 +1662,11 @@ export default function PassengerPage() {
                 </p>
               </div>
 
-              <div className="rounded-xl bg-[#f7fbf9] p-3.5 text-sm">
+              <div className="rounded-xl bg-[#F7FAF9] p-3.5 text-sm">
                 {activeRide.driver_id ? (
                   activeDriver ? (
                     <div className="space-y-1">
-                      <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                      <p className="text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                         Assigned Driver
                       </p>
                       <p className="font-bold">
@@ -1681,11 +1676,11 @@ export default function PassengerPage() {
                           : ""}
                       </p>
                       {activeDriver.phone && (
-                        <p className="text-xs text-[#52716c]">
+                        <p className="text-xs text-[#52645F]">
                           Phone: {activeDriver.phone}
                         </p>
                       )}
-                      <p className="text-xs text-[#52716c]">
+                      <p className="text-xs text-[#52645F]">
                         Vehicle:{" "}
                         {[
                           activeDriver.vehicle_type,
@@ -1701,7 +1696,7 @@ export default function PassengerPage() {
                       </p>
                     </div>
                   ) : (
-                    <p className="text-xs text-[#607a75]">
+                    <p className="text-xs text-[#52645F]">
                       Driver assigned! Loading driver and vehicle details...
                     </p>
                   )
@@ -1710,7 +1705,7 @@ export default function PassengerPage() {
                     <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
                       Waiting for Driver Acceptance
                     </p>
-                    <p className="text-xs leading-5 text-[#607a75]">
+                    <p className="text-xs leading-5 text-[#52645F]">
                       Your booking request is live in Supabase. Nearby online drivers can accept it on their dashboard, and your status will update automatically.
                     </p>
                   </div>
@@ -1719,19 +1714,19 @@ export default function PassengerPage() {
             </div>
 
             {/* Active Ride Safety Toolkit: Ride PIN, Live Sharing, SOS, & Alerts */}
-            <div className="mt-4 grid gap-4 rounded-xl border border-[#dcece5] bg-[#f7fbf9] p-4 md:grid-cols-2">
+            <div id="safety-center" className="mt-4 scroll-mt-6 grid gap-4 rounded-xl border border-[#E2EAEC] bg-[#F7FAF9] p-4 md:grid-cols-2">
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde5dc] bg-white p-3">
                   <div>
-                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#078879]">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-[#1B554B]">
                       Ride Start PIN
                     </p>
-                    <p className="text-xs text-[#607a75]">
+                    <p className="text-xs text-[#52645F]">
                       Share this 4-digit PIN with your driver before starting.
                     </p>
                   </div>
                   <div className="text-right">
-                    <span className="font-mono text-2xl font-extrabold tracking-widest text-[#183b38]">
+                    <span className="font-mono text-2xl font-extrabold tracking-widest text-[#010202]">
                       {ridePin ? ridePin.pinCode : "••••"}
                     </span>
                     {ridePin?.verifiedAt && (
@@ -1747,7 +1742,7 @@ export default function PassengerPage() {
                     type="button"
                     onClick={() => void handleShareJourney()}
                     disabled={sharingRide}
-                    className="rounded-xl border border-[#078879] bg-white px-3.5 py-2 text-xs font-bold text-[#078879] transition hover:bg-[#e0f2eb] disabled:opacity-50"
+                    className="rounded-xl border border-[#1B554B] bg-white px-3.5 py-2 text-xs font-bold text-[#1B554B] transition hover:bg-[#E7F7F2] disabled:opacity-50"
                   >
                     {sharingRide ? "Generating link..." : "Share Live Journey"}
                   </button>
@@ -1757,11 +1752,11 @@ export default function PassengerPage() {
                         href={shareUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="break-all text-xs font-semibold text-[#078879] underline"
+                        className="break-all text-xs font-semibold text-[#1B554B] underline"
                       >
                         {shareUrl}
                       </a>
-                      <p className="text-[11px] text-[#607a75]">
+                      <p className="text-[11px] text-[#52645F]">
                         Expires {new Date(shareExpiresAt).toLocaleString()}
                       </p>
                       <button
@@ -1837,11 +1832,11 @@ export default function PassengerPage() {
           </section>
         )}
 
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(21rem,0.78fr)_minmax(0,1.55fr)]">
           {/* Left column: Booking controls */}
-          <section className="space-y-6">
+          <section className="order-2 space-y-4 xl:order-1 xl:sticky xl:top-5 xl:max-h-[calc(100vh-2.5rem)] xl:overflow-y-auto xl:overscroll-contain xl:pr-1">
             {/* Pickup & Destination Card */}
-            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <h2 className="text-lg font-bold">1. Journey locations</h2>
                 <div className="flex gap-1.5 text-xs">
@@ -1854,8 +1849,8 @@ export default function PassengerPage() {
                     }
                     className={`rounded-lg border px-2.5 py-1 font-medium transition ${
                       mapSelectionMode === "pickup"
-                        ? "border-[#078879] bg-[#078879] text-white"
-                        : "border-[#d7e6df] text-[#315b55] hover:bg-[#f2f9f6]"
+                        ? "border-[#1B554B] bg-[#1B554B] text-white"
+                        : "border-[#D7E3E5] text-[#1B554B] hover:bg-[#F1F8F7]"
                     }`}
                   >
                     {mapSelectionMode === "pickup"
@@ -1872,7 +1867,7 @@ export default function PassengerPage() {
                     className={`rounded-lg border px-2.5 py-1 font-medium transition ${
                       mapSelectionMode === "destination"
                         ? "border-rose-600 bg-rose-600 text-white"
-                        : "border-[#d7e6df] text-[#315b55] hover:bg-[#f2f9f6]"
+                        : "border-[#D7E3E5] text-[#1B554B] hover:bg-[#F1F8F7]"
                     }`}
                   >
                     {mapSelectionMode === "destination"
@@ -1885,7 +1880,7 @@ export default function PassengerPage() {
               {/* Pickup Search */}
               <label
                 htmlFor="pickup-input"
-                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#078879]"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#1B554B]"
               >
                 Pickup location
               </label>
@@ -1901,26 +1896,26 @@ export default function PassengerPage() {
                     }
                   }}
                   placeholder="Search pickup in Lahore"
-                  className="min-w-0 flex-1 rounded-xl border border-[#d7e6df] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#078879]"
+                  className="min-w-0 flex-1 rounded-xl border border-[#D7E3E5] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#1B554B]"
                 />
                 <button
                   type="button"
                   onClick={() => searchLocation("pickup")}
                   disabled={searching !== ""}
-                  className="rounded-xl bg-[#f2f9f6] px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] disabled:opacity-50"
+                  className="rounded-xl bg-[#F1F8F7] px-4 py-2.5 text-sm font-semibold text-[#1B554B] transition hover:bg-[#E7F7F2] disabled:opacity-50"
                 >
                   {searching === "pickup" ? "Searching..." : "Find pickup"}
                 </button>
               </div>
 
               {pickupSuggestions.length > 0 && (
-                <ul className="mt-2 divide-y divide-[#eef5f2] overflow-hidden rounded-xl border border-[#d7e6df] bg-white text-xs">
+                <ul className="mt-2 divide-y divide-[#eef5f2] overflow-hidden rounded-xl border border-[#D7E3E5] bg-white text-xs">
                   {pickupSuggestions.map((item) => (
                     <li key={item.place_id}>
                       <button
                         type="button"
                         onClick={() => applySearchResult("pickup", item)}
-                        className="w-full px-3 py-2 text-left hover:bg-[#f2f9f6]"
+                        className="w-full px-3 py-2 text-left hover:bg-[#F1F8F7]"
                       >
                         {item.display_name}
                       </button>
@@ -1929,14 +1924,14 @@ export default function PassengerPage() {
                 </ul>
               )}
 
-              <p className="mb-4 mt-1.5 break-words text-xs text-[#718c85]">
-                Selected pickup: <span className="font-medium text-[#183b38]">{pickup.name}</span>
+              <p className="mb-4 mt-1.5 break-words text-xs text-[#687A75]">
+                Selected pickup: <span className="font-medium text-[#010202]">{pickup.name}</span>
               </p>
 
               {/* Destination Search */}
               <label
                 htmlFor="destination-input"
-                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#078879]"
+                className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-[#1B554B]"
               >
                 Destination
               </label>
@@ -1952,13 +1947,13 @@ export default function PassengerPage() {
                     }
                   }}
                   placeholder="e.g. Packages Mall, Gulberg, Lahore"
-                  className="min-w-0 flex-1 rounded-xl border border-[#d7e6df] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#078879]"
+                  className="min-w-0 flex-1 rounded-xl border border-[#D7E3E5] bg-white px-4 py-2.5 text-sm outline-none focus:border-[#1B554B]"
                 />
                 <button
                   type="button"
                   onClick={() => searchLocation("destination")}
                   disabled={searching !== ""}
-                  className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#066e62] disabled:opacity-50"
+                  className="rounded-xl bg-[#1B554B] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#123F37] disabled:opacity-50"
                 >
                   {searching === "destination"
                     ? "Searching..."
@@ -1967,13 +1962,13 @@ export default function PassengerPage() {
               </div>
 
               {destinationSuggestions.length > 0 && (
-                <ul className="mt-2 divide-y divide-[#eef5f2] overflow-hidden rounded-xl border border-[#d7e6df] bg-white text-xs">
+                <ul className="mt-2 divide-y divide-[#eef5f2] overflow-hidden rounded-xl border border-[#D7E3E5] bg-white text-xs">
                   {destinationSuggestions.map((item) => (
                     <li key={item.place_id}>
                       <button
                         type="button"
                         onClick={() => applySearchResult("destination", item)}
-                        className="w-full px-3 py-2 text-left hover:bg-[#f2f9f6]"
+                        className="w-full px-3 py-2 text-left hover:bg-[#F1F8F7]"
                       >
                         {item.display_name}
                       </button>
@@ -1983,9 +1978,9 @@ export default function PassengerPage() {
               )}
 
               {destination && (
-                <p className="mt-1.5 break-words text-xs text-[#718c85]">
+                <p className="mt-1.5 break-words text-xs text-[#687A75]">
                   Selected destination:{" "}
-                  <span className="font-medium text-[#183b38]">
+                  <span className="font-medium text-[#010202]">
                     {destination.name}
                   </span>
                 </p>
@@ -1993,10 +1988,10 @@ export default function PassengerPage() {
             </div>
 
             {/* Ride Category Selection */}
-            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-lg font-bold">2. Choose your ride</h2>
-                <span className="text-xs text-[#718c85]">
+                <span className="text-xs text-[#687A75]">
                   All rides are priced by distance
                 </span>
               </div>
@@ -2011,7 +2006,7 @@ export default function PassengerPage() {
                     <button
                       type="button"
                       onClick={() => void loadFareConfigs().catch(() => {})}
-                      className="mt-2 rounded-lg bg-[#078879] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#066e62]"
+                      className="mt-2 rounded-lg bg-[#1B554B] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#123F37]"
                     >
                       Retry loading fares
                     </button>
@@ -2034,40 +2029,40 @@ export default function PassengerPage() {
                       onClick={() => setSelectedCategoryName(option.rideCategory)}
                       className={`rounded-xl border p-4 text-left transition ${
                         isSelected
-                          ? "border-[#078879] bg-[#e0f2eb]/60 ring-1 ring-[#078879]"
-                          : "border-[#dcece5] hover:border-[#078879]"
+                          ? "border-[#74AEED] bg-[#EDF5FE] ring-1 ring-[#74AEED]"
+                          : "border-[#E2EAEC] hover:border-[#74AEED] hover:bg-[#F7FAFE]"
                       } disabled:cursor-not-allowed disabled:opacity-50`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <span className="text-2xl">{option.icon}</span>
+                        <span className="grid h-12 w-12 place-items-center rounded-2xl bg-[#EAF3FE] text-2xl shadow-inner shadow-white">{option.icon}</span>
                         <span
-                          className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-[11px] font-semibold text-[#078879]"
+                          className="rounded-full bg-[#E7F7F2] px-2.5 py-0.5 text-[11px] font-semibold text-[#1B554B]"
                         >
                           {formatCurrencyPkr(option.ratePerKm)} / km
                         </span>
                       </div>
 
-                      <p className="mt-2 font-bold text-[#183b38]">
+                      <p className="mt-2 font-bold text-[#010202]">
                         {option.rideCategory}
                       </p>
 
-                      <p className="mt-0.5 text-xs text-[#607a75]">
+                      <p className="mt-0.5 text-xs text-[#52645F]">
                         {option.description}
                       </p>
 
-                      <p className="mt-2 text-xs font-semibold text-[#52716c]">
+                      <p className="mt-2 text-xs font-semibold text-[#52645F]">
                         Base fare: {formatCurrencyPkr(option.baseFare)}
                       </p>
-                      <p className="mt-1 text-xs font-semibold text-[#52716c]">
+                      <p className="mt-1 text-xs font-semibold text-[#52645F]">
                         Rate: {formatCurrencyPkr(option.ratePerKm)} per km
                       </p>
-                      <p className="mt-2 text-sm font-extrabold text-[#078879]">
+                      <p className="mt-2 text-sm font-extrabold text-[#1B554B]">
                         Estimated total:{" "}
                         {distanceKm === null
                           ? "Select a destination"
                           : formatCurrencyPkr(preview.finalFare)}
                       </p>
-                      <p className="mt-1 text-xs text-[#718c85]">
+                      <p className="mt-1 text-xs text-[#687A75]">
                         Estimated distance:{" "}
                         {distanceKm === null ? "—" : `${distanceKm} km`}
                       </p>
@@ -2077,13 +2072,13 @@ export default function PassengerPage() {
               </div>
 
               {/* Passenger Gender & Driver Gender Preference */}
-              <div className="mt-4 space-y-3 rounded-xl border border-[#e3eee9] bg-[#f7fbf9] p-4">
+              <div id="passenger-profile" className="mt-4 scroll-mt-6 space-y-3 rounded-xl border border-[#E2EAEC] bg-[#F7FAF9] p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                    <p className="text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                       Your gender
                     </p>
-                    <p className="text-[11px] text-[#607a75]">
+                    <p className="text-[11px] text-[#52645F]">
                       Used to enforce gender-aware driver matching.
                     </p>
                   </div>
@@ -2096,8 +2091,8 @@ export default function PassengerPage() {
                         onClick={() => void handleSavePassengerGender(option)}
                         className={`rounded-lg border px-3 py-1.5 text-xs font-semibold capitalize transition ${
                           passengerGender === option
-                            ? "border-[#078879] bg-[#078879] text-white"
-                            : "border-[#d7e6df] bg-white text-[#315b55] hover:border-[#078879]"
+                            ? "border-[#1B554B] bg-[#1B554B] text-white"
+                            : "border-[#D7E3E5] bg-white text-[#1B554B] hover:border-[#1B554B]"
                         } disabled:opacity-50`}
                       >
                         {option}
@@ -2107,12 +2102,12 @@ export default function PassengerPage() {
                 </div>
 
                 <div>
-                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#078879]">
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                     Driver gender preference
                   </p>
                   {selectedCategory?.rideCategory.toLowerCase() ===
                   "women driver" ? (
-                    <p className="text-xs font-medium text-[#315b55]">
+                    <p className="text-xs font-medium text-[#1B554B]">
                       Female driver (verified) — required for Women Driver rides.
                     </p>
                   ) : passengerGender === "female" ? (
@@ -2130,8 +2125,8 @@ export default function PassengerPage() {
                           onClick={() => setDriverGenderPreference(value)}
                           className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                             driverGenderPreference === value
-                              ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
-                              : "border-[#dcece5] bg-white text-[#52716c] hover:border-[#078879]"
+                              ? "border-[#1B554B] bg-[#E7F7F2] text-[#1B554B]"
+                              : "border-[#E2EAEC] bg-white text-[#52645F] hover:border-[#1B554B]"
                           }`}
                         >
                           {label}
@@ -2143,7 +2138,7 @@ export default function PassengerPage() {
                       Select Female or Male above to save your profile and enable Female / Either driver options or Women Driver rides.
                     </p>
                   ) : (
-                    <p className="text-xs font-medium text-[#52716c]">
+                    <p className="text-xs font-medium text-[#52645F]">
                       Male driver (or female drivers who opted in to accept male passengers).
                     </p>
                   )}
@@ -2152,30 +2147,30 @@ export default function PassengerPage() {
             </div>
 
             {/* Fare Breakdown & Booking Confirmation */}
-            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
               <h2 className="mb-4 text-lg font-bold">
                 3. Fare breakdown & payment
               </h2>
 
               {routing ? (
-                <div className="rounded-xl bg-[#f7fbf9] p-4 text-sm text-[#52716c]">
+                <div className="rounded-xl bg-[#F7FAF9] p-4 text-sm text-[#52645F]">
                   Calculating road distance and travel duration...
                 </div>
               ) : !fareBreakdown ? (
-                <div className="rounded-xl bg-[#f7fbf9] p-4 text-sm text-[#52716c]">
+                <div className="rounded-xl bg-[#F7FAF9] p-4 text-sm text-[#52645F]">
                   Ride pricing is unavailable until valid fare configuration is loaded.
                 </div>
               ) : (
                 <div className="space-y-4">
                   <div className="grid grid-cols-2 gap-3">
-                    <div className="rounded-xl bg-[#f7fbf9] p-3.5">
-                      <p className="text-xs text-[#718c85]">Distance</p>
+                    <div className="rounded-xl bg-[#F7FAF9] p-3.5">
+                      <p className="text-xs text-[#687A75]">Distance</p>
                       <p className="mt-1 text-lg font-extrabold">
                         {distanceKm === null ? "—" : `${distanceKm} km`}
                       </p>
                     </div>
-                    <div className="rounded-xl bg-[#f7fbf9] p-3.5">
-                      <p className="text-xs text-[#718c85]">Est. duration</p>
+                    <div className="rounded-xl bg-[#F7FAF9] p-3.5">
+                      <p className="text-xs text-[#687A75]">Est. duration</p>
                       <p className="mt-1 text-lg font-extrabold">
                         {journeyMinutes === null
                           ? "—"
@@ -2185,23 +2180,23 @@ export default function PassengerPage() {
                   </div>
 
                   {/* Explicit Fare Breakdown */}
-                  <div className="space-y-2 rounded-xl border border-[#e3eee9] bg-[#fbfdfc] p-4 text-sm">
+                  <div className="space-y-2 rounded-xl border border-[#E2EAEC] bg-[#fbfdfc] p-4 text-sm">
                     <div className="flex justify-between">
-                      <span className="text-[#607a75]">Selected category</span>
+                      <span className="text-[#52645F]">Selected category</span>
                       <span className="font-semibold">
                         {fareBreakdown.rideCategory} (Distance-based)
                       </span>
                     </div>
 
                     <div className="flex justify-between">
-                      <span className="text-[#607a75]">Base fare</span>
+                      <span className="text-[#52645F]">Base fare</span>
                       <span className="font-semibold">
                         {formatCurrencyPkr(fareBreakdown.baseFare)}
                       </span>
                     </div>
 
                     <div className="flex justify-between">
-                      <span className="text-[#607a75]">
+                      <span className="text-[#52645F]">
                         {`Distance fare (${fareBreakdown.distanceKm} km × PKR ${fareBreakdown.ratePerKm}/km)`}
                       </span>
                       <span className="font-semibold">
@@ -2209,11 +2204,11 @@ export default function PassengerPage() {
                       </span>
                     </div>
 
-                    <div className="border-t border-[#e3eee9] pt-2 flex items-center justify-between">
-                      <span className="font-bold text-[#183b38]">
+                    <div className="border-t border-[#E2EAEC] pt-2 flex items-center justify-between">
+                      <span className="font-bold text-[#010202]">
                         Final Fare
                       </span>
-                      <span className="text-xl font-extrabold text-[#078879]">
+                      <span className="text-xl font-extrabold text-[#1B554B]">
                         {distanceKm === null
                           ? "Select a destination"
                           : formatCurrencyPkr(fareBreakdown.finalFare)}
@@ -2223,7 +2218,7 @@ export default function PassengerPage() {
 
                   {/* Payment Method */}
                   <div>
-                    <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#078879]">
+                    <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                       Payment method
                     </p>
                     <div className="grid grid-cols-3 gap-2">
@@ -2234,8 +2229,8 @@ export default function PassengerPage() {
                           onClick={() => setPaymentMethod(method)}
                           className={`rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                             paymentMethod === method
-                              ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
-                              : "border-[#dcece5] text-[#52716c] hover:border-[#078879]"
+                              ? "border-[#1B554B] bg-[#E7F7F2] text-[#1B554B]"
+                              : "border-[#E2EAEC] text-[#52645F] hover:border-[#1B554B]"
                           }`}
                         >
                           {PAYMENT_METHOD_LABELS[method]}
@@ -2261,7 +2256,7 @@ export default function PassengerPage() {
                   !destination ||
                   distanceKm === null
                 }
-                className="mt-5 w-full rounded-xl bg-[#078879] px-5 py-3.5 font-bold text-white shadow-md shadow-[#078879]/20 transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
+                className="mt-5 w-full rounded-xl bg-[#1B554B] px-5 py-3.5 font-bold text-white shadow-md shadow-[#1B554B]/20 transition hover:bg-[#123F37] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {booking
                   ? "Confirming booking in Supabase..."
@@ -2271,15 +2266,15 @@ export default function PassengerPage() {
           </section>
 
           {/* Right column: Interactive Map + Nearby Drivers + Booking History */}
-          <section className="space-y-6">
+          <section className="order-1 space-y-5 xl:order-2">
             {/* Map Card */}
-            <div className="overflow-hidden rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
+            <div className="overflow-hidden rounded-[1.6rem] border border-[#D9E6EC] bg-white p-4 shadow-[0_18px_50px_rgba(1,2,2,0.09)] sm:p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-bold">
                     Live Lahore map & ride tracking
                   </h2>
-                  <p className="text-xs text-[#607a75]">
+                  <p className="text-xs text-[#52645F]">
                     {activeRide?.driver_id && assignedDriverLocation
                       ? `Assigned driver location updated ${formatRelativeTime(assignedDriverLocation.updated_at)}`
                       : activeRide?.driver_id
@@ -2295,7 +2290,7 @@ export default function PassengerPage() {
                 <div className="flex items-center gap-2 text-xs">
                   <label
                     htmlFor="radius-select"
-                    className="font-semibold text-[#52716c]"
+                    className="font-semibold text-[#52645F]"
                   >
                     Radius:
                   </label>
@@ -2305,7 +2300,7 @@ export default function PassengerPage() {
                     onChange={(event) =>
                       setSearchRadiusKm(Number(event.target.value))
                     }
-                    className="rounded-lg border border-[#d7e6df] bg-white px-2.5 py-1.5 font-semibold text-[#183b38] outline-none focus:border-[#078879]"
+                    className="rounded-lg border border-[#D7E3E5] bg-white px-2.5 py-1.5 font-semibold text-[#010202] outline-none focus:border-[#1B554B]"
                   >
                     {RADIUS_OPTIONS_KM.map((km) => (
                       <option key={km} value={km}>
@@ -2317,13 +2312,13 @@ export default function PassengerPage() {
               </div>
 
               {/* Map Legend */}
-              <div className="mb-3 flex flex-wrap gap-3 text-[11px] font-medium text-[#52716c]">
+              <div className="mb-3 flex flex-wrap gap-3 text-[11px] font-medium text-[#52645F]">
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-blue-600" />
                   Your GPS
                 </span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#078879]" />
+                  <span className="h-2.5 w-2.5 rounded-full bg-[#1B554B]" />
                   Pickup
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -2336,7 +2331,7 @@ export default function PassengerPage() {
                 </span>
               </div>
 
-              <div className="h-[420px] overflow-hidden rounded-xl border border-[#e3eee9]">
+              <div className="tg-map-frame h-[min(72vh,700px)] min-h-[460px]">
                 <PassengerMap
                   currentLocation={currentLocation}
                   pickup={mapPickup}
@@ -2362,7 +2357,7 @@ export default function PassengerPage() {
               {/* Nearby Drivers Summary / Empty State */}
               <div className="mt-4">
                 <div className="mb-2 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-[#183b38]">
+                  <h3 className="text-sm font-bold text-[#010202]">
                     Nearby available drivers
                   </h3>
                   <button
@@ -2377,18 +2372,18 @@ export default function PassengerPage() {
                       )
                     }
                     disabled={driversLoading || !selectedCategory}
-                    className="text-xs font-semibold text-[#078879] hover:underline disabled:opacity-50"
+                    className="text-xs font-semibold text-[#1B554B] hover:underline disabled:opacity-50"
                   >
                     Refresh drivers
                   </button>
                 </div>
 
                 {driversLoading && nearbyDrivers.length === 0 ? (
-                  <p className="rounded-xl bg-[#f7fbf9] p-3 text-xs text-[#607a75]">
+                  <p className="rounded-xl bg-[#F7FAF9] p-3 text-xs text-[#52645F]">
                     Searching Supabase for online drivers near you...
                   </p>
                 ) : nearbyDrivers.length === 0 ? (
-                  <div className="rounded-xl border border-dashed border-[#cce8df] bg-[#f7fbf9] p-4 text-xs leading-5 text-[#607a75]">
+                  <div className="rounded-xl border border-dashed border-[#CDEFE5] bg-[#F7FAF9] p-4 text-xs leading-5 text-[#52645F]">
                     {selectedCategory?.rideCategory === "Women Driver"
                       ? "No verified female drivers with a recent GPS update are available within "
                       : "No online drivers with a recent GPS update were found within "}
@@ -2401,17 +2396,17 @@ export default function PassengerPage() {
                     {nearbyDrivers.slice(0, 4).map((driver) => (
                       <div
                         key={driver.driver_id}
-                        className="rounded-xl border border-[#e3eee9] bg-[#fbfdfc] p-3 text-xs"
+                        className="rounded-xl border border-[#E2EAEC] bg-[#fbfdfc] p-3 text-xs"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-[#183b38]">
+                          <span className="font-bold text-[#010202]">
                             {driver.driver_name}
                           </span>
-                          <span className="rounded-full bg-[#e0f2eb] px-2 py-0.5 font-semibold text-[#078879]">
+                          <span className="rounded-full bg-[#E7F7F2] px-2 py-0.5 font-semibold text-[#1B554B]">
                             {driver.distance_km.toFixed(2)} km
                           </span>
                         </div>
-                        <p className="mt-1 text-[#52716c]">
+                        <p className="mt-1 text-[#52645F]">
                           {driver.vehicle_type}
                           {driver.vehicle_make || driver.vehicle_model
                             ? ` • ${[
@@ -2423,7 +2418,7 @@ export default function PassengerPage() {
                                 .join(" ")}`
                             : ""}
                         </p>
-                        <p className="mt-1 text-[11px] text-[#829892]">
+                        <p className="mt-1 text-[11px] text-[#7B8C88]">
                           Updated {formatRelativeTime(driver.updated_at)}
                         </p>
                       </div>
@@ -2434,15 +2429,15 @@ export default function PassengerPage() {
             </div>
 
             {/* Trusted Emergency Contacts & Notifications */}
-            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div id="trusted-contacts" className="scroll-mt-6 rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-bold">Trusted Contacts</h2>
-                  <p className="text-xs text-[#718c85]">
+                  <p className="text-xs text-[#687A75]">
                     People you can share your live journey link with.
                   </p>
                 </div>
-                <span className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-xs font-semibold text-[#078879]">
+                <span className="rounded-full bg-[#E7F7F2] px-2.5 py-0.5 text-xs font-semibold text-[#1B554B]">
                   {trustedContacts.length} saved
                 </span>
               </div>
@@ -2454,7 +2449,7 @@ export default function PassengerPage() {
                   required
                   maxLength={120}
                   placeholder="Name"
-                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                  className="rounded-xl border border-[#D7E3E5] px-3 py-2 text-xs outline-none focus:border-[#1B554B]"
                 />
                 <input
                   value={contactPhone}
@@ -2462,19 +2457,19 @@ export default function PassengerPage() {
                   required
                   maxLength={30}
                   placeholder="Phone (+92...)"
-                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                  className="rounded-xl border border-[#D7E3E5] px-3 py-2 text-xs outline-none focus:border-[#1B554B]"
                 />
                 <input
                   value={contactRelation}
                   onChange={(e) => setContactRelation(e.target.value)}
                   maxLength={60}
                   placeholder="Relation (e.g. Sister)"
-                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                  className="rounded-xl border border-[#D7E3E5] px-3 py-2 text-xs outline-none focus:border-[#1B554B]"
                 />
                 <button
                   type="submit"
                   disabled={savingContact}
-                  className="rounded-xl bg-[#078879] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:opacity-50"
+                  className="rounded-xl bg-[#1B554B] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#123F37] disabled:opacity-50"
                 >
                   {savingContact ? "Saving..." : "+ Add Contact"}
                 </button>
@@ -2485,10 +2480,10 @@ export default function PassengerPage() {
                   {trustedContacts.map((contact) => (
                     <li
                       key={contact.id}
-                      className="flex items-center justify-between gap-2 rounded-xl bg-[#f7fbf9] px-3 py-2 text-xs"
+                      className="flex items-center justify-between gap-2 rounded-xl bg-[#F7FAF9] px-3 py-2 text-xs"
                     >
                       <span>
-                        <span className="font-bold text-[#183b38]">
+                        <span className="font-bold text-[#010202]">
                           {contact.name}
                         </span>{" "}
                         · {contact.phone}
@@ -2508,14 +2503,14 @@ export default function PassengerPage() {
             </div>
 
             {notifications.length > 0 && (
-              <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <div id="notifications" className="scroll-mt-6 rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <h2 className="text-lg font-bold">Notifications</h2>
                   {notifications.some((n) => !n.is_read) && (
                     <button
                       type="button"
                       onClick={() => void handleMarkNotificationsRead()}
-                      className="text-xs font-semibold text-[#078879] hover:underline"
+                      className="text-xs font-semibold text-[#1B554B] hover:underline"
                     >
                       Mark all read
                     </button>
@@ -2527,8 +2522,8 @@ export default function PassengerPage() {
                       key={notif.id}
                       className={`rounded-xl border p-3 text-xs ${
                         notif.is_read
-                          ? "border-[#e3eee9] bg-[#fbfdfc] text-[#607a75]"
-                          : "border-[#b8ddd0] bg-[#e0f2eb]/50 text-[#183b38]"
+                          ? "border-[#E2EAEC] bg-[#fbfdfc] text-[#52645F]"
+                          : "border-[#B7E9DC] bg-[#E7F7F2]/50 text-[#010202]"
                       }`}
                     >
                       <p className="font-bold">{notif.title}</p>
@@ -2540,28 +2535,28 @@ export default function PassengerPage() {
             )}
 
             {/* Recent Bookings History Card */}
-            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
               <div className="mb-4 flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-bold">Your bookings</h2>
-                  <p className="text-xs text-[#718c85]">
+                  <p className="text-xs text-[#687A75]">
                     Showing bookings for your authenticated passenger account
                   </p>
                 </div>
                 <Link
                   href="/passenger/rides"
-                  className="text-xs font-semibold text-[#078879] hover:underline"
+                  className="text-xs font-semibold text-[#1B554B] hover:underline"
                 >
                   View all →
                 </Link>
               </div>
 
               {ridesLoading ? (
-                <p className="text-sm text-[#607a75]">
+                <p className="text-sm text-[#52645F]">
                   Loading your bookings...
                 </p>
               ) : recentRides.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-[#cce8df] bg-[#f7fbf9] p-4 text-sm text-[#607a75]">
+                <div className="rounded-xl border border-dashed border-[#CDEFE5] bg-[#F7FAF9] p-4 text-sm text-[#52645F]">
                   No bookings yet. Select a pickup, destination, and ride
                   category to book your first TrustGO ride.
                 </div>
@@ -2572,14 +2567,14 @@ export default function PassengerPage() {
                     return (
                       <article
                         key={ride.id}
-                        className="rounded-xl border border-[#e3eee9] p-4 transition hover:border-[#b8ddd0]"
+                        className="rounded-xl border border-[#E2EAEC] p-4 transition hover:border-[#B7E9DC]"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div>
                             <p className="text-sm font-bold">
                               {ride.ride_category || ride.ride_type}
                             </p>
-                            <p className="font-mono text-[11px] text-[#829892]">
+                            <p className="font-mono text-[11px] text-[#7B8C88]">
                               ID: {ride.id}
                             </p>
                           </div>
@@ -2592,15 +2587,15 @@ export default function PassengerPage() {
                           </span>
                         </div>
 
-                        <div className="mt-2.5 space-y-1 text-xs text-[#52716c]">
+                        <div className="mt-2.5 space-y-1 text-xs text-[#52645F]">
                           <p className="break-words">
-                            <span className="font-semibold text-[#183b38]">
+                            <span className="font-semibold text-[#010202]">
                               From:
                             </span>{" "}
                             {ride.pickup_address}
                           </p>
                           <p className="break-words">
-                            <span className="font-semibold text-[#183b38]">
+                            <span className="font-semibold text-[#010202]">
                               To:
                             </span>{" "}
                             {ride.destination_address}
@@ -2608,7 +2603,7 @@ export default function PassengerPage() {
                         </div>
 
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#eef5f2] pt-2.5 text-xs">
-                          <div className="flex flex-wrap gap-3 text-[#607a75]">
+                          <div className="flex flex-wrap gap-3 text-[#52645F]">
                             <span>
                               {ride.distance_km != null
                                 ? `${ride.distance_km} km`
@@ -2629,17 +2624,17 @@ export default function PassengerPage() {
                             </span>
                           </div>
                           <div className="text-right">
-                            <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#718c85]">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#687A75]">
                               {ride.final_fare != null ? "Final fare" : "Estimated fare"}
                             </span>
-                            <span className="text-sm font-extrabold text-[#078879]">
+                            <span className="text-sm font-extrabold text-[#1B554B]">
                               {formatCurrencyPkr(ride.final_fare ?? ride.estimated_fare)}
                             </span>
                           </div>
                         </div>
 
                         {rideDriver && (
-                          <p className="mt-2 rounded-lg bg-[#f2f9f6] px-2.5 py-1.5 text-xs text-[#315b55]">
+                          <p className="mt-2 rounded-lg bg-[#F1F8F7] px-2.5 py-1.5 text-xs text-[#1B554B]">
                             Driver: <span className="font-semibold">{rideDriver.full_name}</span>
                             {rideDriver.vehicle_type
                               ? ` • ${rideDriver.vehicle_type}`

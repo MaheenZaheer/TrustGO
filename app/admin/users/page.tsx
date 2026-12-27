@@ -114,7 +114,7 @@ export default function ManageUsers() {
       />
 
       <section aria-label="User filters" className="tg-card mb-5 grid gap-3 p-4 sm:grid-cols-3">
-        <label className="text-sm font-semibold text-[#315b55]">
+        <label className="text-sm font-semibold text-[#1B554B]">
           Search name or email
           <input
             value={search}
@@ -123,11 +123,11 @@ export default function ManageUsers() {
               setSearch(event.target.value);
             }}
             maxLength={100}
-            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
+            className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 font-normal outline-none focus:border-[#1B554B]"
             placeholder="Search users"
           />
         </label>
-        <label className="text-sm font-semibold text-[#315b55]">
+        <label className="text-sm font-semibold text-[#1B554B]">
           Role
           <select
             value={role}
@@ -135,7 +135,7 @@ export default function ManageUsers() {
               setPage(1);
               setRole(event.target.value);
             }}
-            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
+            className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 font-normal outline-none focus:border-[#1B554B]"
           >
             <option value="all">All roles</option>
             <option value="passenger">Passenger</option>
@@ -143,7 +143,7 @@ export default function ManageUsers() {
             <option value="admin">Admin</option>
           </select>
         </label>
-        <label className="text-sm font-semibold text-[#315b55]">
+        <label className="text-sm font-semibold text-[#1B554B]">
           Account status
           <select
             value={active}
@@ -151,7 +151,7 @@ export default function ManageUsers() {
               setPage(1);
               setActive(event.target.value);
             }}
-            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 font-normal outline-none focus:border-[#078879]"
+            className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 font-normal outline-none focus:border-[#1B554B]"
           >
             <option value="all">All statuses</option>
             <option value="true">Active</option>

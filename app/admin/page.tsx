@@ -73,6 +73,32 @@ export default function AdminDashboard() {
         ["Unacknowledged alerts", overview.unacknowledgedAlerts ?? 0],
       ]
     : [];
+  const rideStates = overview
+    ? [
+        { label: "Active", value: overview.activeRides, color: "#74AEED" },
+        { label: "Completed", value: overview.completedRides, color: "#24B491" },
+        { label: "Cancelled", value: overview.cancelledRides, color: "#94A3A0" },
+        {
+          label: "Other / pending",
+          value: Math.max(
+            0,
+            overview.totalRides -
+              overview.activeRides -
+              overview.completedRides -
+              overview.cancelledRides
+          ),
+          color: "#1B554B",
+        },
+      ]
+    : [];
+  const applicationStates = overview
+    ? [
+        { label: "Approved", value: overview.approvedDrivers, color: "#24B491" },
+        { label: "Pending", value: overview.pendingDriverApplications, color: "#74AEED" },
+        { label: "Rejected", value: overview.rejectedDriverApplications, color: "#94A3A0" },
+      ]
+    : [];
+  const applicationTotal = applicationStates.reduce((sum, item) => sum + item.value, 0);
 
   return (
     <div className="mx-auto max-w-6xl">
@@ -98,6 +124,24 @@ export default function AdminDashboard() {
         }
       />
 
+      <section className="mb-5 grid gap-4 overflow-hidden rounded-[1.7rem] bg-[#123F37] p-5 text-white shadow-[0_18px_48px_rgba(18,63,55,0.18)] sm:p-7 lg:grid-cols-[1fr_auto] lg:items-end">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-[#7CE0C3]">Operations at a glance</p>
+          <h2 className="mt-2 max-w-xl text-2xl font-bold tracking-tight sm:text-3xl">Keep the TrustGO network moving safely.</h2>
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-white/65">Platform counts and review queues are drawn from the current admin overview.</p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:flex sm:gap-3">
+          <div className="min-w-32 rounded-2xl border border-white/10 bg-white/5 px-4 py-3">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-white/55">Active rides</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums">{loading ? "—" : overview?.activeRides ?? 0}</p>
+          </div>
+          <div className={`min-w-32 rounded-2xl border px-4 py-3 ${(overview?.activeSosIncidents ?? 0) > 0 ? "border-rose-300/30 bg-rose-500/15" : "border-white/10 bg-white/5"}`}>
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-white/55">Open SOS</p>
+            <p className="mt-1 text-2xl font-bold tabular-nums">{loading ? "—" : overview?.activeSosIncidents ?? 0}</p>
+          </div>
+        </div>
+      </section>
+
       {error && (
         <p role="alert" className="mb-6 rounded-lg bg-red-50 p-4 text-sm text-red-700">
           {error}
@@ -110,7 +154,7 @@ export default function AdminDashboard() {
               <div
                 key={index}
                 aria-hidden="true"
-                className="h-32 animate-pulse rounded-[1.15rem] border border-[#dce9e4] bg-white"
+                className="h-32 animate-pulse rounded-[1.15rem] border border-[#E2EAEC] bg-white"
               />
             ))
           : metrics.map(([label, value]) => (
@@ -128,6 +172,64 @@ export default function AdminDashboard() {
               />
             ))}
       </section>
+
+      {!loading && overview && (
+        <section aria-label="Platform activity charts" className="mt-5 grid gap-4 lg:grid-cols-2">
+          <article className="tg-card p-5 sm:p-6">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#1B554B]">Ride lifecycle</p>
+                <h2 className="mt-1 text-lg font-bold">Recorded ride outcomes</h2>
+              </div>
+              <span className="rounded-full bg-[#E7F7F2] px-3 py-1 text-xs font-bold text-[#1B554B]">{overview.totalRides} total</span>
+            </div>
+            <div className="space-y-4">
+              {rideStates.map((item) => {
+                const share = overview.totalRides > 0 ? Math.min(100, (item.value / overview.totalRides) * 100) : 0;
+                return (
+                  <div key={item.label}>
+                    <div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
+                      <span className="font-medium text-[#52645F]">{item.label}</span>
+                      <span className="font-bold tabular-nums">{item.value}</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-[#E2EAEC]" role="img" aria-label={`${item.label}: ${item.value} rides`}>
+                      <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${share}%`, backgroundColor: item.color }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {overview.totalRides === 0 && <p className="mt-4 text-xs text-[#687A75]">No rides have been recorded yet.</p>}
+          </article>
+
+          <article className="tg-card p-5 sm:p-6">
+            <div className="mb-5 flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-[#1B554B]">Driver verification</p>
+                <h2 className="mt-1 text-lg font-bold">Application decisions</h2>
+              </div>
+              <span className="rounded-full bg-[#F1F8F7] px-3 py-1 text-xs font-bold text-[#1B554B]">{applicationTotal} counted</span>
+            </div>
+            <div className="space-y-4">
+              {applicationStates.map((item) => {
+                const share = applicationTotal > 0 ? Math.min(100, (item.value / applicationTotal) * 100) : 0;
+                return (
+                  <div key={item.label}>
+                    <div className="mb-1.5 flex items-center justify-between gap-3 text-sm">
+                      <span className="font-medium text-[#52645F]">{item.label}</span>
+                      <span className="font-bold tabular-nums">{item.value}</span>
+                    </div>
+                    <div className="h-2 overflow-hidden rounded-full bg-[#E2EAEC]" role="img" aria-label={`${item.label}: ${item.value} driver applications`}>
+                      <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${share}%`, backgroundColor: item.color }} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            {applicationTotal === 0 && <p className="mt-4 text-xs text-[#687A75]">No driver applications have been recorded yet.</p>}
+          </article>
+        </section>
+      )}
 
       {!loading && !error && !metrics.length && (
         <p className="mt-6 text-sm text-gray-500">No platform statistics are available.</p>
