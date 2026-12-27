@@ -65,11 +65,12 @@ export async function POST(request: Request) {
       .from("sos_incidents")
       .insert({
         ride_id: rideId,
+        user_id: user.id,
         triggered_by: user.id,
         trigger_role: profile.role,
         latitude: lat,
         longitude: lng,
-        notes,
+        details: notes,
       })
       .select("id, ride_id, trigger_role, latitude, longitude, status, created_at")
       .single();
@@ -88,10 +89,9 @@ export async function POST(request: Request) {
       .from("safety_alerts")
       .insert({
         ride_id: rideId,
+        user_id: user.id,
         alert_type: "sos",
         severity: "critical",
-        latitude: lat,
-        longitude: lng,
         details: notes || `SOS triggered by ${profile.role}`,
       });
 

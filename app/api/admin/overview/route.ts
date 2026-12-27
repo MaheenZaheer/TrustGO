@@ -64,7 +64,7 @@ export async function GET(request: Request) {
       db
         .from("safety_alerts")
         .select("id", { count: "exact", head: true })
-        .eq("acknowledged", false),
+        .is("acknowledged_at", null),
     ]);
 
     return apiSuccess({

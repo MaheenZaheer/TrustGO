@@ -223,6 +223,7 @@ export async function POST(request: Request) {
           .from("safety_alerts")
           .insert({
             ride_id: rideId,
+            user_id: user.id,
             alert_type: "route_deviation",
             severity: "warning",
             details,
@@ -248,6 +249,7 @@ export async function POST(request: Request) {
           .from("safety_alerts")
           .insert({
             ride_id: rideId,
+            user_id: user.id,
             alert_type: "unusual_stop",
             severity: "warning",
             details,

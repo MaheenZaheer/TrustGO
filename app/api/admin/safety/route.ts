@@ -28,7 +28,7 @@ export async function GET(request: Request) {
     let incidentsQuery = db
       .from("sos_incidents")
       .select(
-        "id, ride_id, triggered_by, trigger_role, latitude, longitude, notes, status, acknowledged_by, acknowledged_at, resolved_by, resolved_at, resolution_notes, created_at"
+        "id, ride_id, triggered_by, trigger_role, latitude, longitude, details, status, acknowledged_by, acknowledged_at, resolved_at, created_at"
       )
       .order("created_at", { ascending: false })
       .limit(100);
@@ -42,7 +42,7 @@ export async function GET(request: Request) {
       db
         .from("safety_alerts")
         .select(
-          "id, ride_id, alert_type, severity, latitude, longitude, details, acknowledged, acknowledged_at, created_at"
+          "id, ride_id, user_id, alert_type, severity, details, acknowledged_by, acknowledged_at, created_at"
         )
         .order("created_at", { ascending: false })
         .limit(100),
@@ -59,6 +59,61 @@ export async function GET(request: Request) {
 
     const incidents = incidentsResult.data ?? [];
     const alerts = alertsResult.data ?? [];
+
+    const alertRideIds = [
+      ...new Set(
+        alerts
+          .map((item) => item.ride_id)
+          .filter((id): id is string => typeof id === "string")
+      ),
+    ];
+    const locationByRide = new Map<
+      string,
+      { latitude: number | null; longitude: number | null }
+    >();
+    if (alertRideIds.length > 0) {
+      const { data: sosRows } = await db
+        .from("sos_incidents")
+        .select("ride_id, latitude, longitude, created_at")
+        .in("ride_id", alertRideIds)
+        .order("created_at", { ascending: false });
+      for (const row of sosRows ?? []) {
+        if (
+          typeof row.ride_id === "string" &&
+          row.latitude != null &&
+          row.longitude != null &&
+          !locationByRide.has(row.ride_id)
+        ) {
+          locationByRide.set(row.ride_id, {
+            latitude: row.latitude,
+            longitude: row.longitude,
+          });
+        }
+      }
+      const missingRideIds = alertRideIds.filter(
+        (id) => !locationByRide.has(id)
+      );
+      if (missingRideIds.length > 0) {
+        const { data: pointRows } = await db
+          .from("ride_location_points")
+          .select("ride_id, latitude, longitude, created_at")
+          .in("ride_id", missingRideIds)
+          .order("created_at", { ascending: false });
+        for (const row of pointRows ?? []) {
+          if (
+            typeof row.ride_id === "string" &&
+            row.latitude != null &&
+            row.longitude != null &&
+            !locationByRide.has(row.ride_id)
+          ) {
+            locationByRide.set(row.ride_id, {
+              latitude: row.latitude,
+              longitude: row.longitude,
+            });
+          }
+        }
+      }
+    }
 
     const userIds = [
       ...new Set(
@@ -81,10 +136,17 @@ export async function GET(request: Request) {
     return apiPrivateSuccess({
       incidents: incidents.map((item) => ({
         ...item,
+        notes: item.details ?? null,
+        resolution_notes: null,
         triggeredByName: usersById.get(item.triggered_by)?.full_name ?? "Unknown",
         triggeredByPhone: usersById.get(item.triggered_by)?.phone ?? "",
       })),
-      alerts,
+      alerts: alerts.map((item) => ({
+        ...item,
+        acknowledged: item.acknowledged_at !== null,
+        latitude: locationByRide.get(item.ride_id)?.latitude ?? null,
+        longitude: locationByRide.get(item.ride_id)?.longitude ?? null,
+      })),
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/admin/safety");
@@ -111,12 +173,11 @@ export async function PATCH(request: Request) {
         .schema("public")
         .from("safety_alerts")
         .update({
-          acknowledged: true,
           acknowledged_by: user.id,
           acknowledged_at: new Date().toISOString(),
         })
         .eq("id", alertId)
-        .select("id, acknowledged, acknowledged_at")
+        .select("id, acknowledged_by, acknowledged_at")
         .maybeSingle();
 
       if (error) {
@@ -138,7 +199,9 @@ export async function PATCH(request: Request) {
         "safety_alert",
         alertId
       );
-      return apiPrivateSuccess({ alert: data });
+      return apiPrivateSuccess({
+        alert: { ...data, acknowledged: data.acknowledged_at !== null },
+      });
     }
 
     const incidentId = requireUuid(body.incidentId, "incident ID");
@@ -165,9 +228,9 @@ export async function PATCH(request: Request) {
           }
         : {
             status: "resolved",
-            resolved_by: user.id,
+            acknowledged_by: user.id,
+            acknowledged_at: now,
             resolved_at: now,
-            ...(resolutionNotes ? { resolution_notes: resolutionNotes } : {}),
           };
 
     const { data, error } = await supabase
@@ -175,7 +238,7 @@ export async function PATCH(request: Request) {
       .from("sos_incidents")
       .update(updatePayload)
       .eq("id", incidentId)
-      .select("id, status, acknowledged_at, resolved_at, resolution_notes")
+      .select("id, status, acknowledged_by, acknowledged_at, resolved_at, details")
       .maybeSingle();
 
     if (error) {
@@ -199,7 +262,13 @@ export async function PATCH(request: Request) {
       resolutionNotes ? { resolutionNotes } : {}
     );
 
-    return apiPrivateSuccess({ incident: data });
+    return apiPrivateSuccess({
+      incident: {
+        ...data,
+        notes: data.details ?? null,
+        resolution_notes: null,
+      },
+    });
   } catch (error) {
     return apiErrorResponse(error, "PATCH /api/admin/safety");
   }

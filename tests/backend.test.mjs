@@ -2818,8 +2818,15 @@ test("SOS API requires active ride participant and confirms delivery only on DB 
   assert.equal(validSos.body.data.confirmed, true);
   assert.equal(validSos.body.data.notificationDelivered, true);
   assert.equal(recordedIncidents.length, 1);
+  assert.equal(recordedIncidents[0].details, "Need help");
+  assert.equal("notes" in recordedIncidents[0], false);
+  assert.equal(recordedIncidents[0].user_id, passengerId);
   assert.equal(recordedAlerts.length, 1);
   assert.equal(recordedAlerts[0].alert_type, "sos");
+  assert.equal(recordedAlerts[0].user_id, passengerId);
+  assert.equal("latitude" in recordedAlerts[0], false);
+  assert.equal("longitude" in recordedAlerts[0], false);
+  assert.equal("acknowledged" in recordedAlerts[0], false);
 });
 
 test("journey monitor records location points and raises route deviation alerts", async () => {
@@ -3078,22 +3085,27 @@ test("admin safety PATCH updates SOS incident and records an admin audit entry",
   const incidentId = "11111111-1111-4111-8111-111111111111";
   const adminId = "22222222-2222-4222-8222-222222222222";
   const auditCalls = [];
+  let updatePayload = null;
 
   const supabase = {
     schema: () => supabase,
     from: (table) => {
       assert.equal(table, "sos_incidents");
       const q = {
-        update: () => q,
+        update: (payload) => {
+          updatePayload = payload;
+          return q;
+        },
         eq: () => q,
         select: () => q,
         maybeSingle: async () => ({
           data: {
             id: incidentId,
             status: "resolved",
-            acknowledged_at: null,
+            acknowledged_by: adminId,
+            acknowledged_at: "2026-12-25T16:10:00Z",
             resolved_at: "2026-12-25T16:10:00Z",
-            resolution_notes: "Confirmed safe with passenger",
+            details: "Confirmed safe with passenger",
           },
           error: null,
         }),
@@ -3128,6 +3140,12 @@ test("admin safety PATCH updates SOS incident and records an admin audit entry",
   );
   assert.equal(res.status, 200);
   assert.equal(res.body.data.incident.status, "resolved");
+  assert.equal(updatePayload.status, "resolved");
+  assert.equal(updatePayload.acknowledged_by, adminId);
+  assert.equal("resolved_by" in updatePayload, false);
+  assert.equal("resolution_notes" in updatePayload, false);
+  assert.equal(res.body.data.incident.notes, "Confirmed safe with passenger");
+  assert.equal(res.body.data.incident.resolution_notes, null);
   assert.deepEqual(auditCalls, [
     {
       action: "sos_resolved",
@@ -3136,6 +3154,152 @@ test("admin safety PATCH updates SOS incident and records an admin audit entry",
       details: { resolutionNotes: "Confirmed safe with passenger" },
     },
   ]);
+});
+
+test("admin safety GET reads only live columns and derives alert state and location", async () => {
+  const adminId = "22222222-2222-4222-8222-222222222222";
+  const userId = "33333333-3333-4333-8333-333333333333";
+  const sosRideId = "44444444-4444-4444-8444-444444444444";
+  const pointRideId = "55555555-5555-4555-8555-555555555555";
+  const selectedColumns = [];
+
+  const supabase = {
+    schema: () => supabase,
+    from: (table) => {
+      let selectStr = "";
+      const q = {
+        select: (cols) => {
+          selectStr = cols;
+          selectedColumns.push({ table, cols });
+          return q;
+        },
+        order: () => q,
+        limit: () => q,
+        in: () => q,
+        eq: () => q,
+        then: (resolve) => {
+          if (table === "sos_incidents" && selectStr.includes("trigger_role")) {
+            resolve({
+              data: [
+                {
+                  id: "inc-1",
+                  ride_id: sosRideId,
+                  triggered_by: userId,
+                  trigger_role: "passenger",
+                  latitude: 32.1,
+                  longitude: 75.2,
+                  details: "Need help",
+                  status: "active",
+                  acknowledged_by: null,
+                  acknowledged_at: null,
+                  resolved_at: null,
+                  created_at: "2026-12-25T16:00:00Z",
+                },
+              ],
+              error: null,
+            });
+          } else if (table === "sos_incidents") {
+            resolve({
+              data: [
+                {
+                  ride_id: sosRideId,
+                  latitude: 32.1,
+                  longitude: 75.2,
+                  created_at: "2026-12-25T16:00:00Z",
+                },
+              ],
+              error: null,
+            });
+          } else if (table === "safety_alerts") {
+            resolve({
+              data: [
+                {
+                  id: "alert-1",
+                  ride_id: sosRideId,
+                  user_id: userId,
+                  alert_type: "sos",
+                  severity: "critical",
+                  details: "Need help",
+                  acknowledged_by: adminId,
+                  acknowledged_at: "2026-12-25T16:05:00Z",
+                  created_at: "2026-12-25T16:00:00Z",
+                },
+                {
+                  id: "alert-2",
+                  ride_id: pointRideId,
+                  user_id: userId,
+                  alert_type: "route_deviation",
+                  severity: "warning",
+                  details: "Off route",
+                  acknowledged_by: null,
+                  acknowledged_at: null,
+                  created_at: "2026-12-25T15:00:00Z",
+                },
+              ],
+              error: null,
+            });
+          } else if (table === "users") {
+            resolve({
+              data: [{ id: userId, full_name: "Ali", phone: "+923001234567" }],
+              error: null,
+            });
+          } else if (table === "ride_location_points") {
+            resolve({
+              data: [
+                {
+                  ride_id: pointRideId,
+                  latitude: 31.5,
+                  longitude: 74.3,
+                  created_at: "2026-12-25T15:00:00Z",
+                },
+              ],
+              error: null,
+            });
+          } else {
+            throw new Error(`Unexpected table: ${table}`);
+          }
+        },
+      };
+      return q;
+    },
+  };
+
+  const adminSafetyRoute = loadTypeScript("app/api/admin/safety/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({ supabase, user: { id: adminId } }),
+    },
+    "@/lib/api/audit": { recordAdminAuditLog: async () => {} },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const res = await adminSafetyRoute.GET(
+    new Request("https://trustgo.example/api/admin/safety")
+  );
+  assert.equal(res.status, 200);
+
+  for (const { table, cols } of selectedColumns) {
+    if (table !== "sos_incidents" && table !== "safety_alerts") continue;
+    assert.equal(cols.includes("notes,"), false);
+    assert.equal(cols.includes("resolved_by"), false);
+    assert.equal(cols.includes("resolution_notes,"), false);
+    assert.equal(cols.includes("details, acknowledged,"), false);
+  }
+
+  const incident = res.body.data.incidents[0];
+  assert.equal(incident.notes, "Need help");
+  assert.equal(incident.resolution_notes, null);
+  assert.equal(incident.triggeredByName, "Ali");
+
+  const sosAlert = res.body.data.alerts.find((a) => a.id === "alert-1");
+  assert.equal(sosAlert.acknowledged, true);
+  assert.equal(sosAlert.latitude, 32.1);
+  assert.equal(sosAlert.longitude, 75.2);
+
+  const pointAlert = res.body.data.alerts.find((a) => a.id === "alert-2");
+  assert.equal(pointAlert.acknowledged, false);
+  assert.equal(pointAlert.latitude, 31.5);
+  assert.equal(pointAlert.longitude, 74.3);
 });
 
 test("trusted contacts and live journey share APIs validate ownership and tokens", async () => {
