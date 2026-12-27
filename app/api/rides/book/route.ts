@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { requirePassenger } from "@/lib/api/passenger";
+import { createServiceRoleClient } from "@/lib/supabase/server";
 import {
   isRecord,
   requireAddress,
@@ -23,7 +24,29 @@ import type { RideRecord } from "@/lib/rides";
 type RouteMetrics = {
   distanceKm: number;
   durationMinutes: number;
+  routeCoordinates: Array<[number, number]>;
 };
+
+function isRouteCoordinates(value: unknown): value is Array<[number, number]> {
+  return (
+    Array.isArray(value) &&
+    value.length >= 2 &&
+    value.length <= 10_000 &&
+    value.every(
+      (coordinate) =>
+        Array.isArray(coordinate) &&
+        coordinate.length >= 2 &&
+        typeof coordinate[0] === "number" &&
+        Number.isFinite(coordinate[0]) &&
+        coordinate[0] >= -180 &&
+        coordinate[0] <= 180 &&
+        typeof coordinate[1] === "number" &&
+        Number.isFinite(coordinate[1]) &&
+        coordinate[1] >= -90 &&
+        coordinate[1] <= 90
+    )
+  );
+}
 
 async function computeAuthoritativeRouteMetrics(
   pickupLat: number,
@@ -38,7 +61,7 @@ async function computeAuthoritativeRouteMetrics(
     const url =
       `https://router.project-osrm.org/route/v1/driving/` +
       `${pickupLng},${pickupLat};${destinationLng},${destinationLat}` +
-      "?overview=false";
+      "?overview=full&geometries=geojson";
     const response = await fetch(url, {
       signal: controller.signal,
       cache: "no-store",
@@ -57,6 +80,7 @@ async function computeAuthoritativeRouteMetrics(
     }
 
     const route = payload.routes?.[0];
+    const geometry = isRecord(route) ? route.geometry : null;
     if (
       !isRecord(route) ||
       typeof route.distance !== "number" ||
@@ -64,7 +88,9 @@ async function computeAuthoritativeRouteMetrics(
       route.distance <= 0 ||
       typeof route.duration !== "number" ||
       !Number.isFinite(route.duration) ||
-      route.duration <= 0
+      route.duration <= 0 ||
+      !isRecord(geometry) ||
+      !isRouteCoordinates(geometry.coordinates)
     ) {
       throw new Error("Route provider returned invalid route metrics.");
     }
@@ -72,7 +98,11 @@ async function computeAuthoritativeRouteMetrics(
     const rawDistanceKm = route.distance / 1000;
     const durationMinutes = Math.max(1, Math.ceil(route.duration / 60));
 
-    return { distanceKm: rawDistanceKm, durationMinutes };
+    return {
+      distanceKm: rawDistanceKm,
+      durationMinutes,
+      routeCoordinates: geometry.coordinates,
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -215,46 +245,47 @@ export async function POST(request: NextRequest) {
     }
 
     const fare = calculateFareBreakdown(categoryConfig, distanceKm);
-    const { data: booking, error: insertError } = await supabase
-      .from("rides")
-      .insert({
-        passenger_id: user.id,
-        driver_id: null,
-        vehicle_id: null,
-        pickup_address: pickupName,
-        pickup_latitude: pickup.lat,
-        pickup_longitude: pickup.lng,
-        destination_address: destinationName,
-        destination_latitude: destination.lat,
-        destination_longitude: destination.lng,
-        ride_category: fare.rideCategory,
-        ride_type: fare.rideType,
-        driver_gender_preference: resolvedPreference.preference,
-        distance_km: fare.distanceKm,
-        rate_per_km: fare.ratePerKm,
-        estimated_duration_minutes: metrics.durationMinutes,
-        base_fare: fare.baseFare,
-        additional_fare: fare.additionalFare,
-        estimated_fare: fare.finalFare,
-        final_fare: fare.finalFare,
-        payment_method: paymentMethod,
-        payment_status: "pending",
-        status: "pending",
-        requested_at: new Date().toISOString(),
-      })
-      .select("*")
-      .single();
+    let bookingClient;
+    try {
+      bookingClient = createServiceRoleClient();
+    } catch (configurationError) {
+      throw new ApiError(
+        "INTERNAL_ERROR",
+        "Secure ride booking is not configured on the server.",
+        503,
+        configurationError
+      );
+    }
 
-    if (insertError || !booking) {
+    const { data: booking, error: bookingError } = await bookingClient
+      .schema("public")
+      .rpc("create_ride_booking", {
+        p_passenger_id: user.id,
+        p_pickup_address: pickupName,
+        p_pickup_latitude: pickup.lat,
+        p_pickup_longitude: pickup.lng,
+        p_destination_address: destinationName,
+        p_destination_latitude: destination.lat,
+        p_destination_longitude: destination.lng,
+        p_ride_category: fare.rideCategory,
+        p_driver_gender_preference: resolvedPreference.preference,
+        p_distance_km: fare.distanceKm,
+        p_estimated_duration_minutes: metrics.durationMinutes,
+        p_route_coordinates: metrics.routeCoordinates,
+        p_payment_method: paymentMethod,
+      });
+
+    if (bookingError || !booking) {
       throw new ApiError(
         "BOOKING_FAILED",
         "We could not confirm your booking. Please try again.",
         500,
-        insertError
+        bookingError
       );
     }
 
-    return apiSuccess({ booking: booking as RideRecord }, 201);
+    const bookingRecord = Array.isArray(booking) ? booking[0] : booking;
+    return apiSuccess({ booking: bookingRecord as RideRecord }, 201);
   } catch (error) {
     return apiErrorResponse(error, "POST /api/rides/book");
   }

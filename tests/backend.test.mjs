@@ -132,7 +132,7 @@ test("validates all required distance-based fares and calculates exact totals", 
   );
 });
 
-test("rejects missing, duplicate, fixed, or incorrectly priced active fare rows", () => {
+test("rejects missing, duplicate, fixed, or invalid active fare rows", () => {
   assert.throws(() => pricing.mergeFareConfigRows(validFareRows.slice(1)));
   assert.throws(() =>
     pricing.mergeFareConfigRows([
@@ -153,11 +153,144 @@ test("rejects missing, duplicate, fixed, or incorrectly priced active fare rows"
     pricing.mergeFareConfigRows(
       validFareRows.map((row) =>
         row.ride_category === "Standard"
-          ? { ...row, base_fare: "101" }
+          ? { ...row, base_fare: "-1" }
           : row
       )
     )
   );
+});
+
+test("uses persisted active fare values when calculating a fare", () => {
+  const updatedRows = validFareRows.map((row) =>
+    row.ride_category === "Standard"
+      ? { ...row, base_fare: "125", rate_per_km: "40" }
+      : row
+  );
+  const standard = pricing.mergeFareConfigRows(updatedRows)[0];
+
+  assert.equal(standard.baseFare, 125);
+  assert.equal(standard.ratePerKm, 40);
+  assert.equal(pricing.calculateFareBreakdown(standard, 10).finalFare, 525);
+});
+
+test("admin fare updates require the admin API and use the audited RPC", async () => {
+  let rpcCall;
+  const supabase = {
+    schema: (schemaName) => {
+      assert.equal(schemaName, "public");
+      return supabase;
+    },
+    rpc: async (functionName, parameters) => {
+      rpcCall = { functionName, parameters };
+      return {
+        data: {
+          ride_category: "Standard",
+          base_fare: parameters.p_base_fare,
+          rate_per_km: parameters.p_rate_per_km,
+          updated_at: "2025-01-01T00:00:00.000Z",
+        },
+        error: null,
+      };
+    },
+  };
+  const fareRoute = loadTypeScript("app/api/admin/fare-config/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({ supabase }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/pricing": pricing,
+  });
+
+  const validResult = await fareRoute.PATCH(
+    new Request("https://trustgo.example/api/admin/fare-config", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        rideCategory: "standard",
+        baseFare: 125,
+        ratePerKm: 40,
+      }),
+    })
+  );
+  assert.equal(validResult.status, 200);
+  assert.equal(validResult.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(rpcCall.functionName, "admin_update_ride_fare_config");
+  assert.deepEqual(rpcCall.parameters, {
+    p_ride_category: "Standard",
+    p_base_fare: 125,
+    p_rate_per_km: 40,
+  });
+
+  const invalidResult = await fareRoute.PATCH(
+    new Request("https://trustgo.example/api/admin/fare-config", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        rideCategory: "Standard",
+        baseFare: 100001,
+        ratePerKm: 40,
+      }),
+    })
+  );
+  assert.equal(invalidResult.status, 400);
+});
+
+test("ride inserts are revoked and the booking RPC is service-role-only", () => {
+  const migration = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "supabase/migrations/011_secure_booking_and_fare_admin.sql"
+    ),
+    "utf8"
+  );
+
+  assert.match(
+    migration,
+    /REVOKE INSERT ON TABLE public\.rides\s+FROM PUBLIC, anon, authenticated, service_role/
+  );
+  assert.match(migration, /IF auth\.role\(\) IS DISTINCT FROM 'service_role' THEN/);
+  assert.match(
+    migration,
+    /GRANT EXECUTE ON FUNCTION public\.create_ride_booking\([\s\S]*?\) TO service_role/
+  );
+  assert.doesNotMatch(migration, /GRANT INSERT ON TABLE public\.rides/);
+});
+
+test("PIN verification uses password hashes, serialized attempts, and a lockout", () => {
+  const migration = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "supabase/migrations/012_pin_share_and_location_hardening.sql"
+    ),
+    "utf8"
+  );
+
+  assert.match(migration, /crypt\(pin_code, gen_salt\('bf', 12\)\)/);
+  assert.match(migration, /FOR UPDATE OF rp/);
+  assert.match(migration, /attempt_count \+ 1 >= 5/);
+  assert.match(migration, /interval '15 minutes'/);
+  assert.match(migration, /DROP COLUMN pin_code/);
+  assert.match(migration, /REVOKE ALL ON TABLE public\.ride_pins FROM PUBLIC, anon, authenticated/);
+});
+
+test("journey sharing expires, can be revoked, and only assigned drivers can add locations", () => {
+  const migration = fs.readFileSync(
+    path.resolve(
+      __dirname,
+      "..",
+      "supabase/migrations/012_pin_share_and_location_hardening.sql"
+    ),
+    "utf8"
+  );
+
+  assert.match(migration, /interval '24 hours'/);
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.revoke_ride_share/);
+  assert.match(migration, /r\.share_revoked_at IS NULL/);
+  assert.match(migration, /r\.share_expires_at > now\(\)/);
+  assert.match(migration, /r\.driver_id = auth\.uid\(\)/);
 });
 
 test("keeps the supported passenger fares while ignoring other active fare rows", () => {
@@ -1856,7 +1989,7 @@ test("a passenger cannot update a driver profile", async () => {
   assert.equal(profileUpdateAttempted, false);
 });
 
-test("does not use service-role credentials in the Supabase browser client", () => {
+test("keeps service-role credentials in server-only Supabase helpers", () => {
   const browserClient = fs.readFileSync(
     path.resolve(__dirname, "..", "lib/supabase/client.ts"),
     "utf8"
@@ -1876,7 +2009,9 @@ test("does not use service-role credentials in the Supabase browser client", () 
 
   assert.match(browserClient, /NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY/);
   assert.doesNotMatch(browserClient, /SERVICE_ROLE|service_role/i);
-  assert.doesNotMatch(serverClient, /SERVICE_ROLE|service_role/i);
+  assert.match(serverClient, /import ["']server-only["']/);
+  assert.match(serverClient, /process\.env\.SUPABASE_SERVICE_ROLE_KEY/);
+  assert.doesNotMatch(serverClient, /NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY/);
   assert.match(storageHelper, /import ["']server-only["']/);
   assert.match(storageHelper, /process\.env\.SUPABASE_SERVICE_ROLE_KEY/);
   assert.doesNotMatch(storageHelper, /NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY/);
@@ -1974,7 +2109,11 @@ test("booking calculates fare from server fare rows and route distance", async (
   let insertCount = 0;
   let routePayload = {
     code: "Ok",
-    routes: [{ distance: 10000, duration: 600 }],
+    routes: [{
+      distance: 10000,
+      duration: 600,
+      geometry: { coordinates: [[74.3, 31.5], [74.4, 31.6]] },
+    }],
   };
   let fetchError;
   const supabase = {
@@ -1997,24 +2136,16 @@ test("booking calculates fare from server fare rows and route distance", async (
           },
         };
       }
-      if (table === "rides") {
-        return {
-          insert(ride) {
-            insertedRide = ride;
-            insertCount += 1;
-            return {
-              select() {
-                return this;
-              },
-              single: async () => ({
-                data: { id: `ride-${insertCount}`, ...ride },
-                error: null,
-              }),
-            };
-          },
-        };
-      }
       throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+  const bookingClient = {
+    schema: () => bookingClient,
+    rpc: async (functionName, parameters) => {
+      assert.equal(functionName, "create_ride_booking");
+      insertedRide = parameters;
+      insertCount += 1;
+      return { data: { id: `ride-${insertCount}` }, error: null };
     },
   };
   const bookingRoute = loadTypeScript("app/api/rides/book/route.ts", {
@@ -2031,6 +2162,9 @@ test("booking calculates fare from server fare rows and route distance", async (
       haversineDistanceKm: () => 8,
     },
     "@/lib/pricing": pricing,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => bookingClient,
+    },
     "next/server": {},
   });
   const originalFetch = globalThis.fetch;
@@ -2064,13 +2198,11 @@ test("booking calculates fare from server fare rows and route distance", async (
     const result = await bookingRoute.POST(makeRequest("Standard", true));
 
     assert.equal(result.status, 201);
-    assert.equal(insertedRide.passenger_id, "authenticated-passenger");
-    assert.equal(insertedRide.distance_km, 10);
-    assert.equal(insertedRide.base_fare, 100);
-    assert.equal(insertedRide.rate_per_km, 35);
-    assert.equal(insertedRide.additional_fare, 350);
-    assert.equal(insertedRide.estimated_fare, 450);
-    assert.equal(insertedRide.final_fare, 450);
+    assert.equal(insertedRide.p_passenger_id, "authenticated-passenger");
+    assert.equal(insertedRide.p_distance_km, 10);
+    assert.equal(insertedRide.p_route_coordinates.length, 2);
+    assert.equal(Object.hasOwn(insertedRide, "p_final_fare"), false);
+    assert.equal(Object.hasOwn(insertedRide, "p_base_fare"), false);
 
     const expectedFares = {
       "Women Driver": 450,
@@ -2080,25 +2212,45 @@ test("booking calculates fare from server fare rows and route distance", async (
     for (const [rideCategory, expectedFare] of Object.entries(expectedFares)) {
       const categoryResult = await bookingRoute.POST(makeRequest(rideCategory));
       assert.equal(categoryResult.status, 201);
-      assert.equal(insertedRide.ride_category, rideCategory);
-      assert.equal(insertedRide.distance_km, 10);
-      assert.equal(insertedRide.final_fare, expectedFare);
+      assert.equal(insertedRide.p_ride_category, rideCategory);
+      assert.equal(insertedRide.p_distance_km, 10);
+      assert.equal(
+        pricing.calculateFareBreakdown(
+          pricing.findRideCategory(
+            pricing.mergeFareConfigRows(validFareRows),
+            rideCategory
+          ),
+          insertedRide.p_distance_km
+        ).finalFare,
+        expectedFare
+      );
     }
 
     routePayload = {
       code: "Ok",
-      routes: [{ distance: 20000, duration: 1200 }],
+      routes: [{
+        distance: 20000,
+        duration: 1200,
+        geometry: { coordinates: [[74.3, 31.5], [74.4, 31.6]] },
+      }],
     };
     const longerRouteResult = await bookingRoute.POST(makeRequest("Standard"));
     assert.equal(longerRouteResult.status, 201);
-    assert.equal(insertedRide.distance_km, 20);
-    assert.equal(insertedRide.final_fare, 800);
+    assert.equal(insertedRide.p_distance_km, 20);
 
     const invalidRouteResponses = [
       { code: "NoRoute", routes: [{ distance: 10000, duration: 600 }] },
       { code: "Ok", routes: [] },
       { code: "Ok", routes: [{ distance: 10000, duration: 0 }] },
       { code: "Ok", routes: [{ distance: 0, duration: 600 }] },
+      {
+        code: "Ok",
+        routes: [{
+          distance: 10000,
+          duration: 600,
+          geometry: { coordinates: [[181, 31.5], [74.4, 31.6]] },
+        }],
+      },
     ];
     const originalConsoleError = console.error;
     console.error = () => {};
@@ -2314,6 +2466,11 @@ test("booking and nearby APIs reject forged female/Women Driver requests from ma
     "@/lib/driver-eligibility": driverEligibility,
     "@/lib/geo": { haversineDistanceKm: () => 8 },
     "@/lib/pricing": pricing,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("A rejected booking must not create a service-role client.");
+      },
+    },
     "next/server": {},
   });
 
@@ -2431,6 +2588,20 @@ test("safety utilities generate 4-digit PINs and detect route deviations and unu
   });
   assert.equal(onRoute.isRouteDeviation, false);
   assert.equal(onRoute.isUnusualStop, false);
+
+  const followsRoadBend = safety.evaluateJourneySafety({
+    current: { lat: 1, lng: 1 },
+    pickup: { lat: 0, lng: 0 },
+    destination: { lat: 0, lng: 2 },
+    routeCoordinates: [
+      { lat: 0, lng: 0 },
+      { lat: 1, lng: 1 },
+      { lat: 0, lng: 2 },
+    ],
+    recentPoints: [],
+    nowMs: now,
+  });
+  assert.equal(followsRoadBend.isRouteDeviation, false);
 
   const deviatedAndStopped = safety.evaluateJourneySafety({
     current: { lat: 31.55, lng: 74.45 },
@@ -2657,6 +2828,8 @@ test("journey monitor records location points and raises route deviation alerts"
   const passengerId = "33333333-3333-4333-8333-333333333333";
   const createdAlerts = [];
   const createdNotifications = [];
+  let insertedPointCount = 0;
+  let actorId = driverId;
 
   const supabase = {
     schema: () => supabase,
@@ -2675,6 +2848,7 @@ test("journey monitor records location points and raises route deviation alerts"
               pickup_longitude: 74.3,
               destination_latitude: 31.6,
               destination_longitude: 74.4,
+              route_coordinates: [[74.3, 31.5], [74.4, 31.6]],
             },
             error: null,
           }),
@@ -2683,7 +2857,10 @@ test("journey monitor records location points and raises route deviation alerts"
       }
       if (table === "ride_location_points") {
         const q = {
-          insert: async () => ({ error: null }),
+          insert: async () => {
+            insertedPointCount += 1;
+            return { error: null };
+          },
           select: () => q,
           eq: () => q,
           order: () => q,
@@ -2720,8 +2897,12 @@ test("journey monitor records location points and raises route deviation alerts"
     "@/lib/api/auth": {
       requireAuthenticatedUser: async () => ({
         supabase,
-        user: { id: driverId },
-        profile: { id: driverId, role: "driver", is_active: true },
+        user: { id: actorId },
+        profile: {
+          id: actorId,
+          role: actorId === driverId ? "driver" : "passenger",
+          is_active: true,
+        },
       }),
     },
     "@/lib/api/response": response,
@@ -2742,6 +2923,18 @@ test("journey monitor records location points and raises route deviation alerts"
   assert.equal(createdAlerts[0].alert_type, "route_deviation");
   assert.equal(createdNotifications.length, 1);
   assert.equal(createdNotifications[0].user_id, passengerId);
+
+  actorId = passengerId;
+  const passengerPoint = await monitorRoute.POST(
+    new Request("https://trustgo.example/api/safety/monitor", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, lat: 31.55, lng: 74.45 }),
+    })
+  );
+  assert.equal(passengerPoint.status, 403);
+  assert.equal(passengerPoint.body.error.code, "DRIVER_REQUIRED");
+  assert.equal(insertedPointCount, 1);
 });
 
 test("admin safety PATCH updates SOS incident and records an admin audit entry", async () => {
@@ -2872,29 +3065,22 @@ test("trusted contacts and live journey share APIs validate ownership and tokens
 
   const shareSupabase = {
     schema: () => shareSupabase,
-    from: (table) => {
-      assert.equal(table, "rides");
-      const q = {
-        select: () => q,
-        eq: () => q,
-        maybeSingle: async () => ({
-          data: { id: rideId, share_token: null, status: "accepted" },
+    rpc: async (functionName, parameters) => {
+      if (functionName === "create_ride_share") {
+        assert.deepEqual(parameters, { p_ride_id: rideId });
+        return {
+          data: [{
+            share_token: "mocked-share-token-with-sufficient-length",
+            share_expires_at: "2025-01-02T00:00:00.000Z",
+          }],
           error: null,
-        }),
-        update: (payload) => ({
-          eq: () => ({
-            eq: () => ({
-              select: () => ({
-                single: async () => ({
-                  data: { share_token: payload.share_token },
-                  error: null,
-                }),
-              }),
-            }),
-          }),
-        }),
-      };
-      return q;
+        };
+      }
+      if (functionName === "revoke_ride_share") {
+        assert.deepEqual(parameters, { p_ride_id: rideId });
+        return { data: true, error: null };
+      }
+      throw new Error(`Unexpected RPC: ${functionName}`);
     },
   };
 
@@ -2918,6 +3104,17 @@ test("trusted contacts and live journey share APIs validate ownership and tokens
   );
   assert.equal(shareRes.status, 200);
   assert.ok(shareRes.body.data.shareToken.length >= 16);
+  assert.equal(shareRes.body.data.expiresAt, "2025-01-02T00:00:00.000Z");
+
+  const revokedShare = await shareRoute.DELETE(
+    new Request("https://trustgo.example/api/rides/share", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId }),
+    })
+  );
+  assert.equal(revokedShare.status, 200);
+  assert.equal(revokedShare.body.data.revoked, true);
 
   const publicShareRoute = loadTypeScript("app/api/share/[token]/route.ts", {
     "@/lib/supabase/server": {
@@ -3252,6 +3449,24 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
       throw new Error(`Unexpected table: ${table}`);
     },
     rpc: async (fn, args) => {
+      if (fn === "create_ride_booking") {
+        dbState.ride = {
+          id: rideId,
+          passenger_id: args.p_passenger_id,
+          driver_id: null,
+          vehicle_id: null,
+          pickup_address: args.p_pickup_address,
+          destination_address: args.p_destination_address,
+          ride_category: args.p_ride_category,
+          ride_type: args.p_ride_category,
+          driver_gender_preference: args.p_driver_gender_preference,
+          distance_km: args.p_distance_km,
+          final_fare: 730,
+          payment_method: args.p_payment_method,
+          status: "pending",
+        };
+        return { data: dbState.ride, error: null };
+      }
       if (fn === "review_driver_verification_application") {
         dbState.application.status = args.p_decision;
         if (args.p_decision === "approved") dbState.vehicle.is_verified = true;
@@ -3259,6 +3474,10 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
       }
       if (fn === "verify_ride_pin") {
         return { data: args.p_pin === dbState.pinCode, error: null };
+      }
+      if (fn === "create_ride_pin") {
+        dbState.pinCode = args.p_pin;
+        return { data: true, error: null };
       }
       if (fn === "get_driver_earnings_summary") {
         return { data: [{ completed_rides: 0, paid_rides: 0, total_paid_fares: 0 }], error: null };
@@ -3292,6 +3511,9 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
     "@/lib/pricing": pricing,
     "@/lib/safety": safety,
     "@/lib/geo": geo,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => sb,
+    },
     "next/server": {},
     "@/lib/supabase/driver-verification-storage": {
       uploadPrivateDriverDocument: async () => ({ error: null }),
@@ -3355,7 +3577,14 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => ({
     ok: true,
-    json: async () => ({ code: "Ok", routes: [{ distance: 18000, duration: 900 }] }),
+    json: async () => ({
+      code: "Ok",
+      routes: [{
+        distance: 18000,
+        duration: 900,
+        geometry: { coordinates: [[74.3, 31.5], [74.4, 31.6]] },
+      }],
+    }),
   });
   try {
     const bookRoute = loadTypeScript("app/api/rides/book/route.ts", sharedMocks);

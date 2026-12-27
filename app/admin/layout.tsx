@@ -45,6 +45,9 @@ export default async function AdminLayout({
           <Link href="/admin/users" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
             Manage Users
           </Link>
+          <Link href="/admin/fare-config" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
+            Fare Configuration
+          </Link>
           <Link href="/admin/drivers" className="shrink-0 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#315b55] transition hover:bg-[#e0f2eb] hover:text-[#078879]">
             Driver Review
           </Link>

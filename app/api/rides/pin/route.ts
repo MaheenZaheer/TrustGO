@@ -31,43 +31,39 @@ export async function GET(request: Request) {
       throw new ApiError("BOOKING_NOT_FOUND", "This booking was not found.", 404);
     }
 
-    const { data: existingPin, error: pinError } = await supabase
-      .schema("public")
-      .from("ride_pins")
-      .select("pin_code, verified_at")
-      .eq("ride_id", rideId)
-      .eq("passenger_id", user.id)
-      .maybeSingle();
-
-    if (pinError) {
+    if (ride.status !== "pending" && ride.status !== "accepted") {
       throw new ApiError(
-        "INTERNAL_ERROR",
-        "Ride PIN could not be loaded.",
-        500,
-        pinError
+        "BOOKING_CONFLICT",
+        "A Ride PIN is only available for an active booking.",
+        409
       );
-    }
-
-    if (existingPin) {
-      return apiPrivateSuccess({
-        pinCode: existingPin.pin_code,
-        verifiedAt: existingPin.verified_at,
-      });
     }
 
     const pinCode = generateRidePin();
     const { data: createdPin, error: createError } = await supabase
       .schema("public")
-      .from("ride_pins")
-      .insert({
-        ride_id: rideId,
-        passenger_id: user.id,
-        pin_code: pinCode,
-      })
-      .select("pin_code, verified_at")
-      .single();
+      .rpc("create_ride_pin", {
+        p_ride_id: rideId,
+        p_pin: pinCode,
+      });
 
-    if (createError || !createdPin) {
+    if (createError?.code === "55P03") {
+      throw new ApiError(
+        "BOOKING_CONFLICT",
+        "Ride PIN changes are temporarily locked after repeated incorrect attempts. Please wait 15 minutes.",
+        429,
+        createError
+      );
+    }
+    if (createError?.code === "55000") {
+      throw new ApiError(
+        "BOOKING_CONFLICT",
+        "This Ride PIN has already been verified.",
+        409,
+        createError
+      );
+    }
+    if (createError || createdPin !== true) {
       throw new ApiError(
         "INTERNAL_ERROR",
         "Ride PIN could not be created.",
@@ -77,8 +73,8 @@ export async function GET(request: Request) {
     }
 
     return apiPrivateSuccess({
-      pinCode: createdPin.pin_code,
-      verifiedAt: createdPin.verified_at,
+      pinCode,
+      verifiedAt: null,
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/rides/pin");

@@ -129,7 +129,10 @@ export default function PassengerPage() {
     verifiedAt: string | null;
   } | null>(null);
   const [shareUrl, setShareUrl] = useState("");
+  const [shareRideId, setShareRideId] = useState("");
+  const [shareExpiresAt, setShareExpiresAt] = useState("");
   const [sharingRide, setSharingRide] = useState(false);
+  const [revokingShare, setRevokingShare] = useState(false);
   const [sosBusy, setSosBusy] = useState(false);
   const [sosNotes, setSosNotes] = useState("");
   const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
@@ -689,6 +692,8 @@ export default function PassengerPage() {
       const clearTimer = window.setTimeout(() => {
         setRidePin(null);
         setShareUrl("");
+        setShareRideId("");
+        setShareExpiresAt("");
         setSafetyAlerts([]);
         setSosConfirmedMessage("");
       }, 0);
@@ -698,18 +703,24 @@ export default function PassengerPage() {
     const activeRideId = activeRide.id;
     let cancelled = false;
 
-    async function loadActiveSafety() {
+    async function loadActiveSafety(includePin = true) {
       try {
         const [pinRes, alertsRes] = await Promise.all([
-          fetch(`/api/rides/pin?rideId=${encodeURIComponent(activeRideId)}`, {
-            cache: "no-store",
-          }),
+          includePin
+            ? fetch(`/api/rides/pin?rideId=${encodeURIComponent(activeRideId)}`, {
+                cache: "no-store",
+              })
+            : Promise.resolve(null),
           fetch(
             `/api/safety/monitor?rideId=${encodeURIComponent(activeRideId)}`,
             { cache: "no-store" }
           ),
         ]);
-        if (pinRes.ok) {
+        if (pinRes && !pinRes.ok) {
+          await readApiResponse(pinRes);
+          throw new Error("Ride PIN could not be loaded.");
+        }
+        if (pinRes?.ok) {
           const pinData = await readApiResponse<{
             pinCode: string;
             verifiedAt: string | null;
@@ -728,8 +739,14 @@ export default function PassengerPage() {
           }>(alertsRes);
           if (!cancelled) setSafetyAlerts(alertData.alerts);
         }
-      } catch {
-        // Non-fatal if safety tables are not yet migrated
+      } catch (loadError) {
+        if (includePin && !cancelled) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Ride PIN could not be loaded."
+          );
+        }
       }
     }
 
@@ -745,9 +762,7 @@ export default function PassengerPage() {
           table: "safety_alerts",
           filter: `ride_id=eq.${activeRideId}`,
         },
-        () => {
-          void loadActiveSafety();
-        }
+        () => { void loadActiveSafety(false); }
       )
       .subscribe();
 
@@ -1139,9 +1154,14 @@ export default function PassengerPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ rideId: activeRide.id }),
       });
-      const result = await readApiResponse<{ shareToken: string }>(response);
+      const result = await readApiResponse<{
+        shareToken: string;
+        expiresAt: string;
+      }>(response);
       const url = `${window.location.origin}/share/${result.shareToken}`;
       setShareUrl(url);
+      setShareRideId(activeRide.id);
+      setShareExpiresAt(result.expiresAt);
       if (navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(url);
       }
@@ -1154,6 +1174,32 @@ export default function PassengerPage() {
       );
     } finally {
       setSharingRide(false);
+    }
+  }
+
+  async function handleRevokeJourneyShare() {
+    if (!activeRide) return;
+    setError("");
+    setRevokingShare(true);
+    try {
+      const response = await fetch("/api/rides/share", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: activeRide.id }),
+      });
+      await readApiResponse(response);
+      setShareUrl("");
+      setShareRideId("");
+      setShareExpiresAt("");
+      setMessage("Live journey share link revoked.");
+    } catch (revokeError) {
+      setError(
+        revokeError instanceof Error
+          ? revokeError.message
+          : "Could not revoke the live share link."
+      );
+    } finally {
+      setRevokingShare(false);
     }
   }
 
@@ -1589,15 +1635,28 @@ export default function PassengerPage() {
                   >
                     {sharingRide ? "Generating link..." : "Share Live Journey"}
                   </button>
-                  {shareUrl && (
-                    <a
-                      href={shareUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="break-all text-xs font-semibold text-[#078879] underline"
-                    >
-                      {shareUrl}
-                    </a>
+                  {shareUrl && shareRideId === activeRide.id && (
+                    <div className="flex flex-col gap-1">
+                      <a
+                        href={shareUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="break-all text-xs font-semibold text-[#078879] underline"
+                      >
+                        {shareUrl}
+                      </a>
+                      <p className="text-[11px] text-[#607a75]">
+                        Expires {new Date(shareExpiresAt).toLocaleString()}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeJourneyShare()}
+                        disabled={revokingShare}
+                        className="self-start text-xs font-semibold text-red-700 underline disabled:opacity-50"
+                      >
+                        {revokingShare ? "Revoking..." : "Revoke link"}
+                      </button>
+                    </div>
                   )}
                 </div>
               </div>

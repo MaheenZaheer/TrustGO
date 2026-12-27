@@ -5,7 +5,42 @@ import {
   requireCoordinatePair,
   requireUuid,
 } from "@/lib/api/validation";
+import type { GeoPoint } from "@/lib/geo";
 import { evaluateJourneySafety } from "@/lib/safety";
+
+function readRouteCoordinates(value: unknown): GeoPoint[] | undefined {
+  if (value === null || value === undefined) return undefined;
+  if (
+    !Array.isArray(value) ||
+    value.length < 2 ||
+    value.length > 10_000 ||
+    !value.every(
+      (coordinate) =>
+        Array.isArray(coordinate) &&
+        coordinate.length >= 2 &&
+        typeof coordinate[0] === "number" &&
+        Number.isFinite(coordinate[0]) &&
+        coordinate[0] >= -180 &&
+        coordinate[0] <= 180 &&
+        typeof coordinate[1] === "number" &&
+        Number.isFinite(coordinate[1]) &&
+        coordinate[1] >= -90 &&
+        coordinate[1] <= 90
+    )
+  ) {
+    throw new ApiError(
+      "INTERNAL_ERROR",
+      "The stored ride route could not be verified.",
+      500
+    );
+  }
+
+  const route: GeoPoint[] = [];
+  for (const coordinate of value) {
+    route.push({ lat: coordinate[1], lng: coordinate[0] });
+  }
+  return route;
+}
 
 export async function GET(request: Request) {
   try {
@@ -58,7 +93,7 @@ export async function POST(request: Request) {
       .schema("public")
       .from("rides")
       .select(
-        "id, passenger_id, driver_id, status, pickup_latitude, pickup_longitude, destination_latitude, destination_longitude"
+        "id, passenger_id, driver_id, status, pickup_latitude, pickup_longitude, destination_latitude, destination_longitude, route_coordinates"
       )
       .eq("id", rideId)
       .maybeSingle();
@@ -76,6 +111,13 @@ export async function POST(request: Request) {
       (ride.passenger_id !== user.id && ride.driver_id !== user.id)
     ) {
       throw new ApiError("BOOKING_NOT_FOUND", "Active ride not found.", 404);
+    }
+    if (ride.driver_id !== user.id) {
+      throw new ApiError(
+        "DRIVER_REQUIRED",
+        "Journey location updates must come from the assigned driver.",
+        403
+      );
     }
     if (ride.status !== "ongoing" && ride.status !== "accepted") {
       throw new ApiError(
@@ -128,6 +170,7 @@ export async function POST(request: Request) {
         lat: ride.destination_latitude,
         lng: ride.destination_longitude,
       },
+      routeCoordinates: readRouteCoordinates(ride.route_coordinates),
       recentPoints: (recentPoints ?? []).map((pt) => ({
         lat: pt.latitude,
         lng: pt.longitude,
