@@ -504,6 +504,14 @@ Future improvements may include:
 - Dedicated safety monitoring dashboard.
 - Performance and scalability improvements.
 
+### Mobile API Readiness (React Native + Expo Preparation)
+
+The backend API layer is prepared for future React Native + Expo passenger and driver clients:
+
+- **Authentication:** Every `/api/auth/me`, `/api/passenger/*`, `/api/driver/*`, `/api/rides/*`, and `/api/safety/*` route accepts `Authorization: Bearer <supabase_access_token>` in addition to web cookie sessions via `lib/api/auth.ts`.
+- **Envelope Format:** All endpoints return structured JSON (`{ success: true, data }` or `{ success: false, error: { code, message } }`) with no internal stack traces.
+- **Shared Domain Helpers:** Pure TypeScript helpers in `lib/pricing.ts`, `lib/driver-eligibility.ts`, `lib/rides.ts`, `lib/geo.ts`, and `lib/safety.ts` contain no browser DOM dependencies.
+
 ## 17. Repository
 
 GitHub: https://github.com/MaheenZaheer/TrustGO

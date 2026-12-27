@@ -51,6 +51,7 @@ export async function GET(request: Request) {
         "id, driver_id, vehicle_id, status, submitted_at, reviewed_at, reviewed_by, rejection_reason"
       )
       .in("driver_id", driverIds)
+      .neq("status", "draft")
       .order("submitted_at", { ascending: false })
       .limit(500);
     if (applicationsError) {

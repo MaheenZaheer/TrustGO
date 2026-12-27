@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { PageHeading, PaginationControls } from "@/components/portal-ui";
 import { readApiResponse } from "@/lib/api/client";
 
 type AuditLog = {
@@ -14,10 +15,26 @@ type AuditLog = {
   created_at: string;
 };
 
+const PAGE_SIZE = 15;
+
 export default function AdminAuditPage() {
   const [logs, setLogs] = useState<AuditLog[]>([]);
+  const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const filteredLogs = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase();
+    if (!query) return logs;
+    return logs.filter((log) =>
+      [log.adminName, log.action, log.target_type, log.target_id].some((v) =>
+        v.toLocaleLowerCase().includes(query)
+      )
+    );
+  }, [logs, search]);
+
+  const visibleLogs = filteredLogs.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
   useEffect(() => {
     let cancelled = false;
@@ -46,14 +63,11 @@ export default function AdminAuditPage() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
-      <header>
-        <h1 className="text-3xl font-extrabold text-[#183b38]">
-          Admin Audit Log
-        </h1>
-        <p className="mt-1 text-sm text-[#607a75]">
-          Traceable history of administrative verification, account, and safety actions.
-        </p>
-      </header>
+      <PageHeading
+        eyebrow="Accountability"
+        title="Admin audit history"
+        description="Traceable records of administrative verification, account, and safety actions."
+      />
 
       {error && (
         <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">
@@ -61,7 +75,24 @@ export default function AdminAuditPage() {
         </p>
       )}
 
-      <div className="overflow-hidden rounded-2xl border border-[#dcece5] bg-white shadow-sm">
+      <section aria-label="Audit log filter" className="tg-card p-4">
+        <label className="block text-sm font-semibold text-[#315b55]">
+          Filter by admin, action, or target ID
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => {
+              setPage(1);
+              setSearch(event.target.value);
+            }}
+            maxLength={100}
+            placeholder="e.g. driver_decision, approve, ride..."
+            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm font-normal outline-none focus:border-[#078879]"
+          />
+        </label>
+      </section>
+
+      <div className="tg-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead>
@@ -80,14 +111,14 @@ export default function AdminAuditPage() {
                     Loading audit logs...
                   </td>
                 </tr>
-              ) : logs.length === 0 ? (
+              ) : filteredLogs.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="px-5 py-8 text-center text-[#607a75]">
-                    No administrative actions recorded yet.
+                    No matching administrative actions recorded.
                   </td>
                 </tr>
               ) : (
-                logs.map((log) => (
+                visibleLogs.map((log) => (
                   <tr key={log.id}>
                     <td className="px-5 py-3.5 text-xs text-[#607a75]">
                       {new Date(log.created_at).toLocaleString()}
@@ -112,6 +143,12 @@ export default function AdminAuditPage() {
             </tbody>
           </table>
         </div>
+        <PaginationControls
+          page={page}
+          pageSize={PAGE_SIZE}
+          total={filteredLogs.length}
+          onPageChange={setPage}
+        />
       </div>
     </div>
   );

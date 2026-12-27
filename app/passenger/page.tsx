@@ -24,6 +24,7 @@ import {
   getStatusLabel,
   isActiveRideStatus,
   type AssignedDriverDetails,
+  type AssignedDriverLocation,
   type MapLocation,
   type NearbyDriver,
   type RideRecord,
@@ -133,6 +134,31 @@ function useLocationSuggestions(
   return { requestIdRef, cancel };
 }
 
+function readStoredRideRoute(value: unknown): [number, number][] {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 10_000) {
+    return [];
+  }
+  const points: [number, number][] = [];
+  for (const point of value) {
+    if (
+      !Array.isArray(point) ||
+      point.length < 2 ||
+      typeof point[0] !== "number" ||
+      !Number.isFinite(point[0]) ||
+      point[0] < -180 ||
+      point[0] > 180 ||
+      typeof point[1] !== "number" ||
+      !Number.isFinite(point[1]) ||
+      point[1] < -90 ||
+      point[1] > 90
+    ) {
+      return [];
+    }
+    points.push([point[1], point[0]]);
+  }
+  return points;
+}
+
 export default function PassengerPage() {
   const supabase = useMemo(() => createClient(), []);
   const router = useRouter();
@@ -214,6 +240,8 @@ export default function PassengerPage() {
   const [assignedDriversByRide, setAssignedDriversByRide] = useState<
     Record<string, AssignedDriverDetails>
   >({});
+  const [assignedDriverLocationState, setAssignedDriverLocationState] =
+    useState<{ rideId: string; location: AssignedDriverLocation | null } | null>(null);
 
   // Journey safety, trusted contacts, & notifications state
   const [ridePin, setRidePin] = useState<{
@@ -272,6 +300,87 @@ export default function PassengerPage() {
     () => rides.find((ride) => isActiveRideStatus(ride.status)) ?? null,
     [rides]
   );
+
+  const activeRideRouteCoordinates = useMemo(
+    () => readStoredRideRoute(activeRide?.route_coordinates),
+    [activeRide?.route_coordinates]
+  );
+  const mapPickup = useMemo(
+    () =>
+      activeRide
+        ? {
+            name: activeRide.pickup_address,
+            lat: activeRide.pickup_latitude,
+            lng: activeRide.pickup_longitude,
+          }
+        : pickup,
+    [activeRide, pickup]
+  );
+  const mapDestination = useMemo(
+    () =>
+      activeRide
+        ? {
+            name: activeRide.destination_address,
+            lat: activeRide.destination_latitude,
+            lng: activeRide.destination_longitude,
+          }
+        : destination,
+    [activeRide, destination]
+  );
+  const mapRouteCoordinates =
+    activeRideRouteCoordinates.length > 1
+      ? activeRideRouteCoordinates
+      : routeCoordinates;
+
+  useEffect(() => {
+    if (
+      !activeRide?.driver_id ||
+      (activeRide.status !== "accepted" && activeRide.status !== "ongoing")
+    ) {
+      return;
+    }
+
+    let disposed = false;
+    let timeoutId: number | undefined;
+    const rideId = activeRide.id;
+
+    const refreshLocation = async () => {
+      try {
+        const params = new URLSearchParams({ rideId });
+        const response = await fetch(
+          `/api/rides/driver/location?${params.toString()}`,
+          { cache: "no-store" }
+        );
+        const result = await readApiResponse<{
+          location: AssignedDriverLocation | null;
+        }>(response);
+        if (!disposed) {
+          setAssignedDriverLocationState({ rideId, location: result.location });
+        }
+      } catch {
+        if (!disposed) setAssignedDriverLocationState({ rideId, location: null });
+      } finally {
+        if (!disposed) timeoutId = window.setTimeout(refreshLocation, 10_000);
+      }
+    };
+
+    void refreshLocation();
+    return () => {
+      disposed = true;
+      if (timeoutId !== undefined) window.clearTimeout(timeoutId);
+    };
+  }, [activeRide?.id, activeRide?.driver_id, activeRide?.status]);
+
+  const hasActiveAssignedRide = Boolean(
+    activeRide?.driver_id &&
+      (activeRide.status === "accepted" || activeRide.status === "ongoing")
+  );
+  const assignedDriverLocation =
+    assignedDriverLocationState &&
+    hasActiveAssignedRide &&
+    assignedDriverLocationState.rideId === activeRide?.id
+      ? assignedDriverLocationState.location
+      : null;
 
   const recentRides = useMemo(() => rides.slice(0, 5), [rides]);
 
@@ -1068,6 +1177,13 @@ export default function PassengerPage() {
       return;
     }
 
+    if (passengerGender !== "female" && passengerGender !== "male") {
+      setError(
+        "Select your gender (Female or Male) before booking so TrustGO can enforce driver matching rules."
+      );
+      return;
+    }
+
     const straightKm = haversineDistanceKm(
       pickup.lat,
       pickup.lng,
@@ -1460,10 +1576,10 @@ export default function PassengerPage() {
             ◷ My Rides
           </Link>
           <Link
-            href="/driver"
+            href="/login"
             className="shrink-0 rounded-xl px-4 py-3 text-sm font-medium text-[#315b55] transition hover:bg-[#e0f2eb]"
           >
-            🚘 Driver Portal
+            Sign in to a driver account
           </Link>
         </nav>
 
@@ -1788,17 +1904,22 @@ export default function PassengerPage() {
               {safetyAlerts.length > 0 && (
                 <div className="space-y-1.5 md:col-span-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-amber-800">
-                    Journey Safety Alerts
+                    Route & Stop Monitoring Alerts ({safetyAlerts.length})
                   </p>
                   {safetyAlerts.slice(0, 3).map((alert) => (
                     <div
                       key={alert.id}
-                      className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900"
                     >
-                      <span className="font-bold uppercase">
-                        {alert.alert_type.replaceAll("_", " ")}:
-                      </span>{" "}
-                      {alert.details}
+                      <span>
+                        <span className="font-bold uppercase">
+                          {alert.alert_type.replaceAll("_", " ")}:
+                        </span>{" "}
+                        {alert.details}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-amber-800">
+                        {new Date(alert.created_at).toLocaleTimeString()}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -2108,6 +2229,10 @@ export default function PassengerPage() {
                         </button>
                       ))}
                     </div>
+                  ) : !passengerGender ? (
+                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
+                      Select Female or Male above to save your profile and enable Female / Either driver options or Women Driver rides.
+                    </p>
                   ) : (
                     <p className="text-xs font-medium text-[#52716c]">
                       Male driver (or female drivers who opted in to accept male passengers).
@@ -2208,6 +2333,9 @@ export default function PassengerPage() {
                         </button>
                       ))}
                     </div>
+                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+                      This records your preferred payment method with the ride. TrustGO does not currently process card or wallet payments, and selecting either does not charge you.
+                    </p>
                   </div>
                 </div>
               )}
@@ -2240,14 +2368,18 @@ export default function PassengerPage() {
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-bold">
-                    Live Lahore map & nearby drivers
+                    Live Lahore map & ride tracking
                   </h2>
                   <p className="text-xs text-[#607a75]">
-                    {driversLoading
-                      ? "Refreshing live driver locations..."
-                      : `${nearbyDrivers.length} online available driver${
-                          nearbyDrivers.length === 1 ? "" : "s"
-                        } within ${searchRadiusKm} km`}
+                    {activeRide?.driver_id && assignedDriverLocation
+                      ? `Assigned driver location updated ${formatRelativeTime(assignedDriverLocation.updated_at)}`
+                      : activeRide?.driver_id
+                        ? "No fresh driver GPS is available. Waiting for another update..."
+                        : driversLoading
+                          ? "Refreshing live driver locations..."
+                          : `${nearbyDrivers.length} online available driver${
+                              nearbyDrivers.length === 1 ? "" : "s"
+                            } within ${searchRadiusKm} km`}
                   </p>
                 </div>
 
@@ -2298,10 +2430,13 @@ export default function PassengerPage() {
               <div className="h-[420px] overflow-hidden rounded-xl border border-[#e3eee9]">
                 <PassengerMap
                   currentLocation={currentLocation}
-                  pickup={pickup}
-                  destination={destination}
-                  routeCoordinates={routeCoordinates}
+                  pickup={mapPickup}
+                  destination={mapDestination}
+                  routeCoordinates={mapRouteCoordinates}
                   nearbyDrivers={nearbyDrivers}
+                  assignedDriverLocation={
+                    activeRide?.driver_id ? assignedDriverLocation : null
+                  }
                   driverSearchCenter={driverSearchCenter}
                   searchRadiusKm={searchRadiusKm}
                   mapSelectionMode={mapSelectionMode}
@@ -2579,16 +2714,19 @@ export default function PassengerPage() {
                               {ride.payment_method || "cash"} (
                               {ride.payment_status || "pending"})
                             </span>
+                            <span>Base {formatCurrencyPkr(ride.base_fare)}</span>
                             <span>
-                              {formatCurrencyPkr(ride.base_fare)} +{" "}
-                              {formatCurrencyPkr(ride.rate_per_km)}/km
+                              Distance fare {formatCurrencyPkr(ride.additional_fare)}
                             </span>
                           </div>
-                          <span className="text-sm font-extrabold text-[#078879]">
-                            {formatCurrencyPkr(
-                              ride.final_fare ?? ride.estimated_fare
-                            )}
-                          </span>
+                          <div className="text-right">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#718c85]">
+                              {ride.final_fare != null ? "Final fare" : "Estimated fare"}
+                            </span>
+                            <span className="text-sm font-extrabold text-[#078879]">
+                              {formatCurrencyPkr(ride.final_fare ?? ride.estimated_fare)}
+                            </span>
+                          </div>
                         </div>
 
                         {rideDriver && (

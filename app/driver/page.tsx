@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { PaginationControls } from "@/components/portal-ui";
 import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -51,9 +52,19 @@ type DriverLocationRecord = {
   updated_at: string;
 };
 
+type DriverGpsFix = {
+  lat: number;
+  lng: number;
+  accuracy: number;
+  capturedAt: number;
+};
+
+const RIDE_GPS_MAX_AGE_MS = 45_000;
+const RIDE_GPS_MAX_ACCURACY_METERS = 250;
+
 type DriverVerificationApplication = {
   id: string;
-  status: "pending" | "approved" | "rejected";
+  status: "draft" | "pending" | "approved" | "rejected";
   rejection_reason: string | null;
 };
 
@@ -63,6 +74,7 @@ export default function DriverDashboardPage() {
 
   const [userId, setUserId] = useState("");
   const [profile, setProfile] = useState<DriverProfile | null>(null);
+  const [persistedAccountRole, setPersistedAccountRole] = useState<string | null>(null);
   const [vehicle, setVehicle] = useState<VehicleRecord | null>(null);
   const [verificationApplication, setVerificationApplication] =
     useState<DriverVerificationApplication | null>(null);
@@ -79,7 +91,7 @@ export default function DriverDashboardPage() {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(
     null
   );
-  const coordsRef = useRef<{ lat: number; lng: number } | null>(null);
+  const coordsRef = useRef<DriverGpsFix | null>(null);
   const [gpsStatus, setGpsStatus] = useState("");
   const watchIdRef = useRef<number | null>(null);
 
@@ -108,6 +120,14 @@ export default function DriverDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [busyRideId, setBusyRideId] = useState<string | null>(null);
   const [ridePinInput, setRidePinInput] = useState("");
+  const [historyPage, setHistoryPage] = useState(1);
+  const [monitorEvaluation, setMonitorEvaluation] = useState<{
+    rideId: string;
+    routeDeviationKm: number;
+    isRouteDeviation: boolean;
+    isUnusualStop: boolean;
+    stoppedMinutes: number;
+  } | null>(null);
   const [sosBusy, setSosBusy] = useState(false);
   const [sosNotes, setSosNotes] = useState("");
   const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
@@ -131,6 +151,8 @@ export default function DriverDashboardPage() {
       ) ?? null,
     [myRides]
   );
+  const activeRideId = activeAssignedRide?.id ?? null;
+  const activeRideStatus = activeAssignedRide?.status ?? null;
   const activeAssignedRideRef = useRef<RideRecord | null>(null);
   useEffect(() => {
     activeAssignedRideRef.current = activeAssignedRide;
@@ -250,22 +272,13 @@ export default function DriverDashboardPage() {
         }
         if (lat !== null && lng !== null) {
           setGpsStatus(`GPS synced (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
-          const activeRide = activeAssignedRideRef.current;
-          if (activeRide) {
-            void fetch("/api/safety/monitor", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ rideId: activeRide.id, lat, lng }),
-            }).catch(() => {});
-          }
         }
         return true;
       } catch (locationError) {
-        setError(
-          locationError instanceof Error
-            ? locationError.message
-            : "Your driver location could not be updated."
-        );
+        const messageText = locationError instanceof Error
+          ? locationError.message
+          : "Your driver location could not be updated.";
+        setError(messageText);
         return false;
       }
     },
@@ -278,31 +291,9 @@ export default function DriverDashboardPage() {
 
     async function init() {
       try {
-        if (process.env.NODE_ENV === "development") {
-          const {
-            data: { session },
-            error: sessionError,
-          } = await supabase.auth.getSession();
-          console.info("[driver-auth] browser session", {
-            sessionExists: Boolean(session),
-            authenticatedUserId: session?.user.id ?? null,
-            errorCode: sessionError?.code ?? null,
-            errorMessage: sessionError?.message ?? null,
-          });
-        }
-
         const { data: authData, error: authError } =
           await supabase.auth.getUser();
         if (!active) return;
-
-        if (process.env.NODE_ENV === "development") {
-          console.info("[driver-auth] browser authenticated user", {
-            authenticated: Boolean(authData.user),
-            authenticatedUserId: authData.user?.id ?? null,
-            errorCode: authError?.code ?? null,
-            errorMessage: authError?.message ?? null,
-          });
-        }
 
         if (authError || !authData.user) {
           router.replace("/login");
@@ -312,15 +303,25 @@ export default function DriverDashboardPage() {
         const uid = authData.user.id;
         setUserId(uid);
 
+        const identityResponse = await fetch("/api/auth/me", { cache: "no-store" });
+        const identity = await readApiResponse<{
+          profile: { id: string; role: string; is_active: boolean };
+        }>(identityResponse);
+        if (!active) return;
+        setPersistedAccountRole(identity.profile.role);
+        if (identity.profile.id !== uid) {
+          throw new Error("The authenticated session and saved TrustGO profile do not match. Sign out and back in, then contact support if the issue continues.");
+        }
+        if (identity.profile.role !== "driver") {
+          setError(
+            `This signed-in account is recorded as “${identity.profile.role}” in public.users. Driver APIs correctly require a saved driver role. Sign in with your driver account, or ask a TrustGO administrator to correct the account record if it is wrong.`
+          );
+          return;
+        }
+
         const response = await fetch("/api/driver/profile", {
           cache: "no-store",
         });
-        if (process.env.NODE_ENV === "development") {
-          console.info("[driver-auth] profile API response", {
-            status: response.status,
-            ok: response.ok,
-          });
-        }
         const dashboard = await readApiResponse<{
           profile: DriverProfile;
           vehicle: VehicleRecord | null;
@@ -330,14 +331,6 @@ export default function DriverDashboardPage() {
         if (!active) return;
 
         const typedProfile = dashboard.profile;
-        if (process.env.NODE_ENV === "development") {
-          console.info("[driver-auth] profile received by dashboard", {
-            authenticatedUserId: uid,
-            profileId: typedProfile.id,
-            role: typedProfile.role,
-            isActive: typedProfile.is_active,
-          });
-        }
         setProfile(typedProfile);
         setGenderInput(typedProfile.gender?.toLowerCase() || "");
         setAcceptMalePassengers(typedProfile.accept_male_passengers === true);
@@ -388,7 +381,12 @@ export default function DriverDashboardPage() {
             Date.now() - new Date(l.updated_at).getTime() <= 15 * 60 * 1000;
           setIsOnline(l.is_online && isLocationFresh);
           setIsAvailable(l.is_online && l.is_available && isLocationFresh);
-          const currentCoords = { lat: l.latitude, lng: l.longitude };
+          const currentCoords: DriverGpsFix = {
+            lat: l.latitude,
+            lng: l.longitude,
+            accuracy: Number.POSITIVE_INFINITY,
+            capturedAt: Date.parse(l.updated_at),
+          };
           coordsRef.current = currentCoords;
           setCoords(currentCoords);
           if (l.is_online && !isLocationFresh) {
@@ -401,14 +399,6 @@ export default function DriverDashboardPage() {
         }
       } catch (loadError) {
         if (active) {
-          if (process.env.NODE_ENV === "development") {
-            console.error("[driver-auth] dashboard initialization failed", {
-              message:
-                loadError instanceof Error
-                  ? loadError.message
-                  : "Unknown dashboard initialization error",
-            });
-          }
           setError(
             loadError instanceof Error
               ? loadError.message
@@ -472,9 +462,10 @@ export default function DriverDashboardPage() {
     };
   }, [supabase, userId, profile?.role, loadDriverRides, loadNotifications]);
 
-  // Continuous GPS watch while driver is online
+  // Keep a fresh browser GPS fix while online or assigned to an active ride.
   useEffect(() => {
-    if (!userId || profile?.role !== "driver" || !isOnline) {
+    const hasActiveRide = activeRideId !== null;
+    if (!userId || profile?.role !== "driver" || (!isOnline && !hasActiveRide)) {
       if (watchIdRef.current !== null && typeof window !== "undefined" && "geolocation" in navigator) {
         navigator.geolocation.clearWatch(watchIdRef.current);
         watchIdRef.current = null;
@@ -482,18 +473,42 @@ export default function DriverDashboardPage() {
       return;
     }
 
-    if (typeof window === "undefined" || !("geolocation" in navigator)) {
-      return;
+    if (!("geolocation" in navigator)) {
+      const unsupportedTimer = window.setTimeout(() => {
+        setGpsStatus("This browser does not support GPS location updates.");
+      }, 0);
+      return () => window.clearTimeout(unsupportedTimer);
     }
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       (position) => {
         const lat = Number(position.coords.latitude.toFixed(6));
         const lng = Number(position.coords.longitude.toFixed(6));
-        const currentCoords = { lat, lng };
+        const currentCoords: DriverGpsFix = {
+          lat,
+          lng,
+          accuracy: position.coords.accuracy,
+          capturedAt: Number.isFinite(position.timestamp)
+            ? position.timestamp
+            : Date.now(),
+        };
+        if (
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lng) ||
+          !Number.isFinite(currentCoords.accuracy) ||
+          currentCoords.accuracy < 0
+        ) {
+          setGpsStatus("The browser returned an invalid GPS fix. Waiting for another fix.");
+          return;
+        }
         coordsRef.current = currentCoords;
         setCoords(currentCoords);
-        void publishLocation(lat, lng, true, isAvailable);
+        setGpsStatus(
+          `GPS fix received (${Math.round(currentCoords.accuracy)} m accuracy).`
+        );
+        if (!activeAssignedRideRef.current) {
+          void publishLocation(lat, lng, true, isAvailable);
+        }
       },
       (geoErr) => {
         const message =
@@ -503,18 +518,21 @@ export default function DriverDashboardPage() {
             ? "Your current location is unavailable."
             : "GPS timed out. Waiting for a location update.";
         setGpsStatus(message);
-        if (geoErr.code === geoErr.PERMISSION_DENIED) {
-            void publishLocation(null, null, false, false).then((updated) => {
-              if (updated) {
-                setIsOnline(false);
-                setIsAvailable(false);
-              }
-            });
+        if (
+          geoErr.code === geoErr.PERMISSION_DENIED &&
+          !activeAssignedRideRef.current
+        ) {
+          void publishLocation(null, null, false, false).then((updated) => {
+            if (updated) {
+              setIsOnline(false);
+              setIsAvailable(false);
+            }
+          });
         }
       },
       {
         enableHighAccuracy: true,
-        maximumAge: 10000,
+        maximumAge: 0,
         timeout: 15000,
       }
     );
@@ -525,14 +543,113 @@ export default function DriverDashboardPage() {
         watchIdRef.current = null;
       }
     };
-  }, [userId, profile?.role, isOnline, isAvailable, publishLocation]);
+  }, [
+    userId,
+    profile?.role,
+    isOnline,
+    isAvailable,
+    activeRideId,
+    activeRideStatus,
+    publishLocation,
+  ]);
+
+  // Publish ride-scoped driver coordinates every 10 seconds, without overlapping requests.
+  useEffect(() => {
+    if (!userId || profile?.role !== "driver" || !activeRideId) return;
+
+    let disposed = false;
+    let inFlight = false;
+    let rideStatusRefreshInFlight = false;
+    const rideId = activeRideId;
+    const publishActiveRideFix = async () => {
+      const fix = coordsRef.current;
+      const ageMs = fix ? Date.now() - fix.capturedAt : Number.POSITIVE_INFINITY;
+      if (
+        !fix ||
+        !Number.isFinite(fix.accuracy) ||
+        fix.accuracy > RIDE_GPS_MAX_ACCURACY_METERS ||
+        ageMs < -15_000 ||
+        ageMs > RIDE_GPS_MAX_AGE_MS
+      ) {
+        setGpsStatus("Waiting for a fresh, accurate GPS fix for this ride.");
+        return;
+      }
+      if (inFlight || disposed) return;
+
+      inFlight = true;
+      setGpsStatus("Sharing your live ride location.");
+      try {
+        const response = await fetch("/api/safety/monitor", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            rideId,
+            lat: fix.lat,
+            lng: fix.lng,
+            accuracy: fix.accuracy,
+            capturedAt: new Date(fix.capturedAt).toISOString(),
+          }),
+        });
+        const monitorData = await readApiResponse<{
+          evaluation: {
+            routeDeviationKm: number;
+            isRouteDeviation: boolean;
+            isUnusualStop: boolean;
+            stoppedMinutes: number;
+          };
+          createdAlerts: Array<{ alert_type: string }>;
+        }>(response);
+        if (!disposed) {
+          setMonitorEvaluation({
+            rideId,
+            ...monitorData.evaluation,
+          });
+        }
+        setGpsStatus(
+          `Ride location shared • ${Math.round(fix.accuracy)} m GPS accuracy.`
+        );
+        setError("");
+      } catch (locationError) {
+        setGpsStatus(
+          "Ride location update failed. Retrying automatically when the connection returns."
+        );
+        if (locationError instanceof Error) setError(locationError.message);
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void publishActiveRideFix();
+    const intervalId = window.setInterval(() => {
+      void publishActiveRideFix();
+    }, 10_000);
+    const rideStatusRefreshId = window.setInterval(() => {
+      if (disposed || rideStatusRefreshInFlight) return;
+      rideStatusRefreshInFlight = true;
+      void loadDriverRides().finally(() => {
+        rideStatusRefreshInFlight = false;
+      });
+    }, 15_000);
+    return () => {
+      disposed = true;
+      window.clearInterval(intervalId);
+      window.clearInterval(rideStatusRefreshId);
+    };
+  }, [
+    userId,
+    profile?.role,
+    activeRideId,
+    activeRideStatus,
+    publishLocation,
+    loadDriverRides,
+  ]);
 
   useEffect(() => {
-    if (!isOnline || !coordsRef.current) return;
+    if (!isOnline || activeRideId || !coordsRef.current) return;
 
     const heartbeatId = window.setInterval(() => {
       const currentCoords = coordsRef.current;
-      if (currentCoords) {
+      if (currentCoords && Date.now() - currentCoords.capturedAt <= RIDE_GPS_MAX_AGE_MS) {
         void publishLocation(
           currentCoords.lat,
           currentCoords.lng,
@@ -543,7 +660,7 @@ export default function DriverDashboardPage() {
     }, 60_000);
 
     return () => window.clearInterval(heartbeatId);
-  }, [isOnline, isAvailable, publishLocation]);
+  }, [isOnline, isAvailable, activeRideId, publishLocation]);
 
   async function handleToggleOnline() {
     if (!userId) return;
@@ -561,7 +678,23 @@ export default function DriverDashboardPage() {
         async (position) => {
           const lat = Number(position.coords.latitude.toFixed(6));
           const lng = Number(position.coords.longitude.toFixed(6));
-          const currentCoords = { lat, lng };
+          const currentCoords: DriverGpsFix = {
+            lat,
+            lng,
+            accuracy: position.coords.accuracy,
+            capturedAt: Number.isFinite(position.timestamp)
+              ? position.timestamp
+              : Date.now(),
+          };
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lng) ||
+            !Number.isFinite(currentCoords.accuracy) ||
+            currentCoords.accuracy < 0
+          ) {
+            setGpsStatus("The browser returned an invalid GPS fix. Try again when GPS is available.");
+            return;
+          }
           coordsRef.current = currentCoords;
           setCoords(currentCoords);
           const nextAvailable = activeAssignedRide ? false : true;
@@ -615,6 +748,18 @@ export default function DriverDashboardPage() {
   async function handleSaveDriverSetup(event: React.FormEvent) {
     event.preventDefault();
     if (!userId) return;
+    if (genderInput !== "female" && genderInput !== "male") {
+      setError("Select your gender before saving your driver profile.");
+      return;
+    }
+    const cleanMake = vehicleMake.trim();
+    const cleanModel = vehicleModel.trim();
+    const cleanColor = vehicleColor.trim();
+    const cleanPlate = vehiclePlate.trim();
+    if (!cleanMake || !cleanModel || !cleanColor || !cleanPlate) {
+      setError("Complete vehicle make, model, color, and plate number.");
+      return;
+    }
     setError("");
     setMessage("");
     setSavingSetup(true);
@@ -665,10 +810,10 @@ export default function DriverDashboardPage() {
         body: JSON.stringify({
           ...(vehicle ? { vehicleId: vehicle.id } : {}),
           vehicleType,
-          make: vehicleMake,
-          model: vehicleModel,
-          color: vehicleColor,
-          registrationNumber: vehiclePlate,
+          make: cleanMake,
+          model: cleanModel,
+          color: cleanColor,
+          registrationNumber: cleanPlate,
         }),
       });
       const result = await readApiResponse<{ vehicle: VehicleRecord }>(response);
@@ -878,10 +1023,12 @@ export default function DriverDashboardPage() {
           )}
           <div className="mt-5 flex justify-center gap-3">
             <Link
-              href="/passenger"
+              href={persistedAccountRole === "admin" ? "/admin" : "/passenger"}
               className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white"
             >
-              Go to Passenger Dashboard
+              {persistedAccountRole === "admin"
+                ? "Go to Admin Dashboard"
+                : "Go to Passenger Dashboard"}
             </Link>
             <button
               type="button"
@@ -912,7 +1059,7 @@ export default function DriverDashboardPage() {
             <h1 className="mt-1 text-2xl font-extrabold">
               Welcome, {profile.full_name}
             </h1>
-            <p className="text-xs text-[#607a75]">
+            <p role="status" aria-live="polite" className="text-xs text-[#607a75]">
               {gpsStatus ||
                 (coords
                   ? `GPS: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${
@@ -929,13 +1076,16 @@ export default function DriverDashboardPage() {
               type="button"
               onClick={handleToggleOnline}
               disabled={
-                !isOnline &&
-                (!vehicle?.is_verified ||
-                  !profile.is_active ||
-                  verificationApplication?.status !== "approved")
+                Boolean(activeAssignedRide) ||
+                (!isOnline &&
+                  (!vehicle?.is_verified ||
+                    !profile.is_active ||
+                    verificationApplication?.status !== "approved"))
               }
               title={
-                isOnline
+                activeAssignedRide
+                  ? "Location sharing stays active until this ride ends."
+                  : isOnline
                   ? undefined
                   : !profile.is_active
                   ? "Your driver account is inactive."
@@ -1227,6 +1377,32 @@ export default function DriverDashboardPage() {
                     </button>
                   </div>
 
+                  {activeAssignedRide.status === "ongoing" &&
+                    monitorEvaluation &&
+                    monitorEvaluation.rideId === activeAssignedRide.id && (
+                      <div
+                        role="status"
+                        className={`rounded-xl border p-3 text-xs ${
+                          monitorEvaluation.isRouteDeviation ||
+                          monitorEvaluation.isUnusualStop
+                            ? "border-amber-300 bg-amber-50 text-amber-900"
+                            : "border-[#cce8df] bg-white text-[#315b55]"
+                        }`}
+                      >
+                        <p className="font-bold uppercase tracking-wider">
+                          Journey Monitoring
+                        </p>
+                        <p className="mt-1">
+                          {monitorEvaluation.isRouteDeviation
+                            ? `Route deviation alert: ${monitorEvaluation.routeDeviationKm} km from expected corridor.`
+                            : `On expected route (${monitorEvaluation.routeDeviationKm} km corridor variance).`}
+                          {monitorEvaluation.isUnusualStop
+                            ? ` Unusual stop alert: stationary for ${monitorEvaluation.stoppedMinutes} min.`
+                            : ""}
+                        </p>
+                      </div>
+                    )}
+
                   <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/70 p-3">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-red-700">
                       Driver Emergency SOS
@@ -1293,11 +1469,18 @@ export default function DriverDashboardPage() {
                     className="rounded-xl border border-[#e3eee9] p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-xs font-bold text-[#078879]">
                           {ride.ride_category || ride.ride_type}
                         </span>
-                        <span className="ml-2 font-mono text-[11px] text-[#829892]">
+                        <span className="rounded-full border border-[#d7e6df] bg-[#f7fbf9] px-2.5 py-0.5 text-[11px] font-semibold text-[#315b55]">
+                          {ride.driver_gender_preference === "female"
+                            ? "Female driver only"
+                            : ride.driver_gender_preference === "male"
+                              ? "Male driver"
+                              : "Either driver"}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#829892]">
                           {ride.id}
                         </span>
                       </div>
@@ -1551,7 +1734,7 @@ export default function DriverDashboardPage() {
 
             <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
               <h2 className="mb-3 text-lg font-bold">
-                Ride History (latest {myRides.length})
+                Ride History ({myRides.length})
               </h2>
               {myRides.length === 0 ? (
                 <p className="text-xs text-[#607a75]">
@@ -1559,7 +1742,9 @@ export default function DriverDashboardPage() {
                 </p>
               ) : (
                 <div className="space-y-2.5">
-                  {myRides.map((ride) => (
+                  {myRides
+                    .slice((historyPage - 1) * 5, historyPage * 5)
+                    .map((ride) => (
                     <div
                       key={ride.id}
                       className="rounded-xl border border-[#e3eee9] p-3 text-xs"
@@ -1586,6 +1771,12 @@ export default function DriverDashboardPage() {
                       </p>
                     </div>
                   ))}
+                  <PaginationControls
+                    page={historyPage}
+                    pageSize={5}
+                    total={myRides.length}
+                    onPageChange={setHistoryPage}
+                  />
                 </div>
               )}
             </div>

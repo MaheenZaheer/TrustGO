@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { PaginationControls } from "@/components/portal-ui";
 import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -15,6 +16,7 @@ import {
 } from "@/lib/rides";
 
 type StatusFilter = "all" | "active" | "completed" | "cancelled";
+const PAGE_SIZE = 8;
 
 export default function PassengerRidesPage() {
   const supabase = useMemo(() => createClient(), []);
@@ -27,6 +29,7 @@ export default function PassengerRidesPage() {
     Record<string, AssignedDriverDetails>
   >({});
   const [filter, setFilter] = useState<StatusFilter>("all");
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -227,6 +230,21 @@ export default function PassengerRidesPage() {
     return rides;
   }, [rides, filter]);
 
+  const filterCounts = useMemo(
+    () => ({
+      all: rides.length,
+      active: rides.filter((ride) => isActiveRideStatus(ride.status)).length,
+      completed: rides.filter((ride) => ride.status === "completed").length,
+      cancelled: rides.filter((ride) => ride.status === "cancelled").length,
+    }),
+    [rides]
+  );
+
+  const visibleRides = filteredRides.slice(
+    (page - 1) * PAGE_SIZE,
+    page * PAGE_SIZE
+  );
+
   if (!loading && accountRole && accountRole !== "passenger") {
     const portalHref =
       accountRole === "driver"
@@ -313,14 +331,17 @@ export default function PassengerRidesPage() {
             <button
               key={tab.key}
               type="button"
-              onClick={() => setFilter(tab.key)}
+              onClick={() => {
+                setPage(1);
+                setFilter(tab.key);
+              }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
                 filter === tab.key
                   ? "bg-[#078879] text-white"
                   : "border border-[#dcece5] bg-white text-[#52716c] hover:border-[#078879]"
               }`}
             >
-              {tab.label}
+              {tab.label} ({filterCounts[tab.key]})
             </button>
           ))}
         </div>
@@ -346,7 +367,7 @@ export default function PassengerRidesPage() {
           </div>
         ) : (
           <div className="space-y-4">
-            {filteredRides.map((ride) => {
+            {visibleRides.map((ride) => {
               const driver = driversByRide[ride.id];
               return (
                 <article
@@ -373,6 +394,9 @@ export default function PassengerRidesPage() {
                     </div>
 
                     <div className="text-right">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#718c85]">
+                        {ride.final_fare != null ? "Final fare" : "Estimated fare"}
+                      </p>
                       <p className="text-xl font-extrabold text-[#078879]">
                         {formatCurrencyPkr(
                           ride.final_fare ?? ride.estimated_fare
@@ -434,9 +458,14 @@ export default function PassengerRidesPage() {
                       <div className="flex justify-between">
                         <span>Additional / distance fare</span>
                         <span className="font-semibold text-[#183b38]">
-                          {formatCurrencyPkr(ride.additional_fare ?? 0)}
+                          {formatCurrencyPkr(ride.additional_fare)}
                         </span>
                       </div>
+                      {ride.payment_method && ride.payment_method !== "cash" && (
+                        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+                          This payment method was recorded with the ride. Card and wallet processing are not connected, and no online payment was charged by TrustGO.
+                        </p>
+                      )}
                       <div className="flex justify-between">
                         <span>Payment method & status</span>
                         <span className="font-semibold uppercase text-[#183b38]">
@@ -444,6 +473,20 @@ export default function PassengerRidesPage() {
                           {ride.payment_status || "pending"}
                         </span>
                       </div>
+                      {ride.driver_gender_preference && (
+                        <div className="flex justify-between">
+                          <span>Driver gender matching</span>
+                          <span className="font-semibold capitalize text-[#183b38]">
+                            {ride.driver_gender_preference}
+                          </span>
+                        </div>
+                      )}
+                      {ride.cancellation_reason && (
+                        <div className="flex justify-between text-rose-700">
+                          <span>Cancellation reason</span>
+                          <span className="font-semibold">{ride.cancellation_reason}</span>
+                        </div>
+                      )}
                       {driver ? (
                         <div className="mt-2 border-t border-[#e3eee9] pt-2 text-[#183b38]">
                           <p className="font-bold">
@@ -489,6 +532,14 @@ export default function PassengerRidesPage() {
                 </article>
               );
             })}
+            <div className="overflow-hidden rounded-2xl border border-[#dcece5] bg-white shadow-sm">
+              <PaginationControls
+                page={page}
+                pageSize={PAGE_SIZE}
+                total={filteredRides.length}
+                onPageChange={setPage}
+              />
+            </div>
           </div>
         )}
       </div>

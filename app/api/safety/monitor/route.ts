@@ -3,6 +3,7 @@ import { apiErrorResponse, ApiError, apiPrivateSuccess } from "@/lib/api/respons
 import {
   isRecord,
   requireCoordinatePair,
+  requireFiniteNumber,
   requireUuid,
 } from "@/lib/api/validation";
 import type { GeoPoint } from "@/lib/geo";
@@ -101,6 +102,30 @@ export async function POST(request: Request) {
 
     const rideId = requireUuid(body.rideId, "booking");
     const { lat, lng } = requireCoordinatePair(body.lat, body.lng, "journey");
+    const accuracy = requireFiniteNumber(body.accuracy, "GPS accuracy");
+    if (accuracy < 0 || accuracy > 250) {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        "GPS accuracy must be between 0 and 250 meters.",
+        400
+      );
+    }
+    if (typeof body.capturedAt !== "string") {
+      throw new ApiError("INVALID_REQUEST", "A GPS capture time is required.", 400);
+    }
+    const capturedAtMs = Date.parse(body.capturedAt);
+    const captureAgeMs = Date.now() - capturedAtMs;
+    if (
+      !Number.isFinite(capturedAtMs) ||
+      captureAgeMs < -15_000 ||
+      captureAgeMs > 45_000
+    ) {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        "The GPS fix is stale or has an invalid timestamp. Wait for a fresh location.",
+        400
+      );
+    }
 
     const { data: ride, error: rideError } = await supabase
       .schema("public")
@@ -165,7 +190,8 @@ export async function POST(request: Request) {
       .select("latitude, longitude, created_at")
       .eq("ride_id", rideId)
       .order("created_at", { ascending: false })
-      .limit(20);
+      // 45 ten-second samples cover the full five-minute unusual-stop window.
+      .limit(45);
 
     if (recentError) {
       throw new ApiError(

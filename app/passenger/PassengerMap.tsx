@@ -3,7 +3,11 @@
 import L from "leaflet";
 import { useEffect, useRef } from "react";
 import { formatRelativeTime, type GeoPoint } from "@/lib/geo";
-import type { MapLocation, NearbyDriver } from "@/lib/rides";
+import type {
+  AssignedDriverLocation,
+  MapLocation,
+  NearbyDriver,
+} from "@/lib/rides";
 
 export type { MapLocation };
 
@@ -15,6 +19,7 @@ type PassengerMapProps = {
   destination: MapLocation | null;
   routeCoordinates: [number, number][];
   nearbyDrivers: NearbyDriver[];
+  assignedDriverLocation: AssignedDriverLocation | null;
   driverSearchCenter: GeoPoint;
   searchRadiusKm: number;
   mapSelectionMode?: MapSelectionMode;
@@ -173,6 +178,7 @@ export default function PassengerMap({
   destination,
   routeCoordinates,
   nearbyDrivers,
+  assignedDriverLocation,
   driverSearchCenter,
   searchRadiusKm,
   mapSelectionMode = "none",
@@ -183,6 +189,7 @@ export default function PassengerMap({
   const layersRef = useRef<L.LayerGroup | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const viewTimerRef = useRef<number | null>(null);
+  const assignedDriverMarkerRef = useRef<L.Marker | null>(null);
 
   // Rebuild the map when the pickup or destination coordinates change.
   const mapKey = `${pickup.lat},${pickup.lng}|${
@@ -264,6 +271,7 @@ export default function PassengerMap({
       layers.clearLayers();
       map.off();
       map.remove();
+      assignedDriverMarkerRef.current = null;
       mapRef.current = null;
       layersRef.current = null;
       tileLayerRef.current = null;
@@ -355,6 +363,51 @@ export default function PassengerMap({
     driverSearchCenter,
     searchRadiusKm,
   ]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !containerRef.current?.isConnected) return;
+    if (!assignedDriverLocation) {
+      assignedDriverMarkerRef.current?.remove();
+      assignedDriverMarkerRef.current = null;
+      return;
+    }
+
+    const position: L.LatLngExpression = [
+      assignedDriverLocation.latitude,
+      assignedDriverLocation.longitude,
+    ];
+    let marker = assignedDriverMarkerRef.current;
+    if (!marker) {
+      marker = L.marker(position, {
+        icon: createPinIcon("DRIVER", "#7c3aed", "rgba(124,58,237,0.25)", 40),
+      })
+        .bindTooltip("Your assigned driver", {
+          direction: "top",
+          offset: [0, -16],
+        })
+        .bindPopup(
+          buildPlacePopup(
+            "Your assigned driver",
+            "font-bold text-violet-700",
+            `Location updated ${formatRelativeTime(assignedDriverLocation.updated_at)}`
+          )
+        )
+        .addTo(map);
+      assignedDriverMarkerRef.current = marker;
+      const markerElement = marker.getElement();
+      if (markerElement) markerElement.style.transition = "transform 700ms linear";
+    } else {
+      marker.setLatLng(position);
+    }
+    marker.setPopupContent(
+      buildPlacePopup(
+        "Your assigned driver",
+        "font-bold text-violet-700",
+        `Location updated ${formatRelativeTime(assignedDriverLocation.updated_at)}`
+      )
+    );
+  }, [assignedDriverLocation, mapKey]);
 
   // Keep the view fitted to the route or pickup/destination.
   // Animate is false: Leaflet's animated view change schedules a frame that

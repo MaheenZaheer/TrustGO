@@ -133,12 +133,14 @@ export async function POST(request: Request) {
       throw new ApiError("VEHICLE_NOT_FOUND", "Select one of your vehicles.", 404);
     }
 
-    const { data: pendingApplication, error: pendingError } = await supabase
+    const { data: activeApplication, error: pendingError } = await supabase
       .schema("public")
       .from("driver_verification_applications")
-      .select("id, vehicle_id")
+      .select("id, vehicle_id, status")
       .eq("driver_id", user.id)
-      .eq("status", "pending")
+      .in("status", ["draft", "pending"])
+      .order("submitted_at", { ascending: false })
+      .limit(1)
       .maybeSingle();
     if (pendingError) {
       throw new ApiError(
@@ -149,16 +151,23 @@ export async function POST(request: Request) {
       );
     }
 
-    let applicationId = pendingApplication?.id;
-    if (pendingApplication && pendingApplication.vehicle_id !== vehicleId) {
+    if (activeApplication?.status === "pending") {
+      throw new ApiError(
+        "BOOKING_CONFLICT",
+        "Your application is already submitted for administrator review. You can replace documents after a decision.",
+        409
+      );
+    }
+    let applicationId = activeApplication?.id;
+    if (activeApplication && activeApplication.vehicle_id !== vehicleId) {
       throw new ApiError(
         "INVALID_REQUEST",
-        "Finish or receive a decision on your pending application before choosing another vehicle.",
+        "Finish or receive a decision on your application before choosing another vehicle.",
         409
       );
     }
 
-    if (!pendingApplication) {
+    if (!activeApplication) {
       const { data: approvedApplication, error: approvedError } = await supabase
         .schema("public")
         .from("driver_verification_applications")
@@ -185,7 +194,7 @@ export async function POST(request: Request) {
       const { data: createdApplication, error: createError } = await supabase
         .schema("public")
         .from("driver_verification_applications")
-        .insert({ driver_id: user.id, vehicle_id: vehicleId })
+        .insert({ driver_id: user.id, vehicle_id: vehicleId, status: "draft" })
         .select("id")
         .single();
       if (createError || !createdApplication) {
@@ -275,6 +284,7 @@ export async function GET(request: Request) {
       new URL(request.url).searchParams.get("documentId"),
       "document ID"
     );
+    const download = new URL(request.url).searchParams.get("download") === "1";
     const { data: document, error } = await supabase
       .schema("public")
       .from("driver_verification_documents")
@@ -302,7 +312,8 @@ export async function GET(request: Request) {
     let signedResult;
     try {
       signedResult = await createPrivateDriverDocumentSignedUrl(
-        document.storage_path
+        document.storage_path,
+        download
       );
     } catch (storageError) {
       const failure = describeDriverDocumentStorageError(

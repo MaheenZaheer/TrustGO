@@ -9,7 +9,7 @@ const RIDE_STATUSES = [
   "cancelled",
 ] as const;
 const RIDE_COLUMNS =
-  "id, passenger_id, driver_id, status, pickup_address, destination_address, ride_category, ride_type, distance_km, final_fare, created_at, requested_at, accepted_at, started_at, completed_at, cancelled_at";
+  "id, passenger_id, driver_id, status, pickup_address, destination_address, ride_category, ride_type, driver_gender_preference, payment_method, cancellation_reason, distance_km, final_fare, created_at, requested_at, accepted_at, started_at, completed_at, cancelled_at";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
