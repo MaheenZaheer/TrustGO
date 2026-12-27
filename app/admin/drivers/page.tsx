@@ -1,12 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import {
   DRIVER_DOCUMENT_LABELS,
   REQUIRED_DRIVER_DOCUMENT_TYPES,
   type DriverDocumentType,
 } from "@/lib/driver-verification";
 import { PageHeading, PaginationControls } from "@/components/portal-ui";
+import { DocumentPreviewDialog } from "@/components/DocumentPreviewDialog";
+import { readApiResponse } from "@/lib/api/client";
 
 type Vehicle = {
   id: string;
@@ -49,10 +52,19 @@ type Driver = {
   applications: Application[];
 };
 
+type ReviewNotification = {
+  id: string;
+  type: string;
+  title: string;
+  message: string;
+  created_at: string;
+};
+
 type StatusFilter = "all" | "pending" | "approved" | "rejected" | "unsubmitted";
 
 export default function AdminDriversPage() {
   const [drivers, setDrivers] = useState<Driver[]>([]);
+  const [reviewNotifications, setReviewNotifications] = useState<ReviewNotification[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
@@ -61,7 +73,12 @@ export default function AdminDriversPage() {
   const [rejectionReasons, setRejectionReasons] = useState<Record<string, string>>({});
   const [busyApplicationId, setBusyApplicationId] = useState("");
   const [busyGenderDriverId, setBusyGenderDriverId] = useState("");
-  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
+  const [preview, setPreview] = useState<{
+    document: VerificationDocument;
+    signedUrl: string;
+  } | null>(null);
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [downloadDocId, setDownloadDocId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [page, setPage] = useState(1);
   const pageSize = 8;
@@ -77,6 +94,18 @@ export default function AdminDriversPage() {
 
   useEffect(() => {
     let cancelled = false;
+    void fetch("/api/notifications", { cache: "no-store" })
+      .then((response) => readApiResponse<{ notifications: ReviewNotification[] }>(response))
+      .then((result) => {
+        if (!cancelled) {
+          setReviewNotifications(
+            result.notifications.filter((item) => item.type === "driver_application_submitted")
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setReviewNotifications([]);
+      });
     void fetchDrivers()
       .then((loadedDrivers) => {
         if (!cancelled) setDrivers(loadedDrivers);
@@ -98,10 +127,11 @@ export default function AdminDriversPage() {
     };
   }, [fetchDrivers, refreshKey]);
 
-  async function openDocument(documentId: string) {
+  async function openDocument(document: VerificationDocument) {
     setError("");
+    setOpeningDocId(document.id);
     try {
-      const params = new URLSearchParams({ documentId });
+      const params = new URLSearchParams({ documentId: document.id });
       const response = await fetch(`/api/admin/drivers/document-url?${params}`, {
         cache: "no-store",
       });
@@ -109,14 +139,37 @@ export default function AdminDriversPage() {
       if (!response.ok || !result.success) {
         throw new Error(result.error?.message ?? "Document access was denied.");
       }
-      setSignedUrls((current) => ({
-        ...current,
-        [documentId]: result.data.signedUrl as string,
-      }));
+      setPreview({ document, signedUrl: result.data.signedUrl as string });
     } catch (openError) {
       setError(
         openError instanceof Error ? openError.message : "Document access was denied."
       );
+    } finally {
+      setOpeningDocId(null);
+    }
+  }
+
+  async function downloadDocument(document: VerificationDocument) {
+    setDownloadDocId(document.id);
+    setError("");
+    try {
+      const params = new URLSearchParams({ documentId: document.id, download: "1" });
+      const response = await fetch(`/api/admin/drivers/document-url?${params}`, {
+        cache: "no-store",
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(result.error?.message ?? "Document access was denied.");
+      }
+      window.location.assign(result.data.signedUrl as string);
+    } catch (downloadError) {
+      setError(
+        downloadError instanceof Error
+          ? downloadError.message
+          : "Document download could not be prepared."
+      );
+    } finally {
+      setDownloadDocId(null);
     }
   }
 
@@ -224,6 +277,41 @@ export default function AdminDriversPage() {
         title="Driver verification"
         description="Review private documents, verify driver gender, and record an auditable decision."
       />
+
+      {reviewNotifications.length > 0 && (
+        <section
+          aria-label="Driver application notifications"
+          className="mb-5 rounded-2xl border border-[#b8ddd0] bg-[#f0faf5] p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-[#183b38]">
+                {reviewNotifications.length} application notification{reviewNotifications.length === 1 ? "" : "s"}
+              </h2>
+              <p className="mt-1 text-xs text-[#52716c]">
+                Recent TrustGO inbox alerts include applications ready for review.
+              </p>
+            </div>
+            <Link
+              href="/admin/drivers"
+              className="rounded-lg bg-[#078879] px-3 py-2 text-xs font-bold text-white hover:bg-[#066e62]"
+            >
+              Review applications
+            </Link>
+          </div>
+          <ul className="mt-3 space-y-2">
+            {reviewNotifications.slice(0, 3).map((notification) => (
+              <li key={notification.id} className="rounded-xl bg-white/80 p-3 text-xs">
+                <p className="font-semibold text-[#183b38]">{notification.title}</p>
+                <p className="mt-0.5 text-[#52716c]">{notification.message}</p>
+                <time className="mt-1 block text-[10px] text-[#718c85]">
+                  {new Date(notification.created_at).toLocaleString()}
+                </time>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm leading-6 text-amber-950">
         Documents are stored privately and opened through short-lived links. A live
@@ -411,34 +499,16 @@ export default function AdminDriversPage() {
                                     {Math.ceil(document.size_bytes / 1024)} KB
                                   </span>
                                 </span>
-                                {signedUrls[document.id] ? (
-                                  <span className="flex gap-3">
-                                    <a
-                                      href={signedUrls[document.id]}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      referrerPolicy="no-referrer"
-                                      className="font-medium text-[#0D7A66] underline"
-                                    >
-                                      Open (expires in 60 sec)
-                                    </a>
-                                    <button
-                                      type="button"
-                                      onClick={() => void openDocument(document.id)}
-                                      className="font-medium text-gray-600 underline"
-                                    >
-                                      Refresh link
-                                    </button>
-                                  </span>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => void openDocument(document.id)}
-                                    className="font-medium text-[#0D7A66] underline"
-                                  >
-                                    Review document
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  disabled={openingDocId === document.id}
+                                  onClick={() => void openDocument(document)}
+                                  className="rounded-lg border border-[#0D7A66] px-3 py-1.5 text-xs font-semibold text-[#0D7A66] hover:bg-emerald-50 disabled:opacity-50"
+                                >
+                                  {openingDocId === document.id
+                                    ? "Opening preview…"
+                                    : "Preview securely"}
+                                </button>
                               </li>
                             ))}
                           </ul>
@@ -520,6 +590,16 @@ export default function AdminDriversPage() {
         total={filteredDrivers.length}
         onPageChange={setPage}
       />
+      {preview && (
+        <DocumentPreviewDialog
+          title={DRIVER_DOCUMENT_LABELS[preview.document.document_type]}
+          contentType={preview.document.content_type}
+          signedUrl={preview.signedUrl}
+          onClose={() => setPreview(null)}
+          downloading={downloadDocId === preview.document.id}
+          onDownload={() => void downloadDocument(preview.document)}
+        />
+      )}
     </div>
   );
 }

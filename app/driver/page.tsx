@@ -64,7 +64,7 @@ const RIDE_GPS_MAX_ACCURACY_METERS = 250;
 
 type DriverVerificationApplication = {
   id: string;
-  status: "pending" | "approved" | "rejected";
+  status: "draft" | "pending" | "approved" | "rejected";
   rejection_reason: string | null;
 };
 
@@ -74,6 +74,7 @@ export default function DriverDashboardPage() {
 
   const [userId, setUserId] = useState("");
   const [profile, setProfile] = useState<DriverProfile | null>(null);
+  const [persistedAccountRole, setPersistedAccountRole] = useState<string | null>(null);
   const [vehicle, setVehicle] = useState<VehicleRecord | null>(null);
   const [verificationApplication, setVerificationApplication] =
     useState<DriverVerificationApplication | null>(null);
@@ -290,31 +291,9 @@ export default function DriverDashboardPage() {
 
     async function init() {
       try {
-        if (process.env.NODE_ENV === "development") {
-          const {
-            data: { session },
-            error: sessionError,
-          } = await supabase.auth.getSession();
-          console.info("[driver-auth] browser session", {
-            sessionExists: Boolean(session),
-            authenticatedUserId: session?.user.id ?? null,
-            errorCode: sessionError?.code ?? null,
-            errorMessage: sessionError?.message ?? null,
-          });
-        }
-
         const { data: authData, error: authError } =
           await supabase.auth.getUser();
         if (!active) return;
-
-        if (process.env.NODE_ENV === "development") {
-          console.info("[driver-auth] browser authenticated user", {
-            authenticated: Boolean(authData.user),
-            authenticatedUserId: authData.user?.id ?? null,
-            errorCode: authError?.code ?? null,
-            errorMessage: authError?.message ?? null,
-          });
-        }
 
         if (authError || !authData.user) {
           router.replace("/login");
@@ -324,15 +303,25 @@ export default function DriverDashboardPage() {
         const uid = authData.user.id;
         setUserId(uid);
 
+        const identityResponse = await fetch("/api/auth/me", { cache: "no-store" });
+        const identity = await readApiResponse<{
+          profile: { id: string; role: string; is_active: boolean };
+        }>(identityResponse);
+        if (!active) return;
+        setPersistedAccountRole(identity.profile.role);
+        if (identity.profile.id !== uid) {
+          throw new Error("The authenticated session and saved TrustGO profile do not match. Sign out and back in, then contact support if the issue continues.");
+        }
+        if (identity.profile.role !== "driver") {
+          setError(
+            `This signed-in account is recorded as “${identity.profile.role}” in public.users. Driver APIs correctly require a saved driver role. Sign in with your driver account, or ask a TrustGO administrator to correct the account record if it is wrong.`
+          );
+          return;
+        }
+
         const response = await fetch("/api/driver/profile", {
           cache: "no-store",
         });
-        if (process.env.NODE_ENV === "development") {
-          console.info("[driver-auth] profile API response", {
-            status: response.status,
-            ok: response.ok,
-          });
-        }
         const dashboard = await readApiResponse<{
           profile: DriverProfile;
           vehicle: VehicleRecord | null;
@@ -342,14 +331,6 @@ export default function DriverDashboardPage() {
         if (!active) return;
 
         const typedProfile = dashboard.profile;
-        if (process.env.NODE_ENV === "development") {
-          console.info("[driver-auth] profile received by dashboard", {
-            authenticatedUserId: uid,
-            profileId: typedProfile.id,
-            role: typedProfile.role,
-            isActive: typedProfile.is_active,
-          });
-        }
         setProfile(typedProfile);
         setGenderInput(typedProfile.gender?.toLowerCase() || "");
         setAcceptMalePassengers(typedProfile.accept_male_passengers === true);
@@ -418,14 +399,6 @@ export default function DriverDashboardPage() {
         }
       } catch (loadError) {
         if (active) {
-          if (process.env.NODE_ENV === "development") {
-            console.error("[driver-auth] dashboard initialization failed", {
-              message:
-                loadError instanceof Error
-                  ? loadError.message
-                  : "Unknown dashboard initialization error",
-            });
-          }
           setError(
             loadError instanceof Error
               ? loadError.message
@@ -1050,10 +1023,12 @@ export default function DriverDashboardPage() {
           )}
           <div className="mt-5 flex justify-center gap-3">
             <Link
-              href="/passenger"
+              href={persistedAccountRole === "admin" ? "/admin" : "/passenger"}
               className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white"
             >
-              Go to Passenger Dashboard
+              {persistedAccountRole === "admin"
+                ? "Go to Admin Dashboard"
+                : "Go to Passenger Dashboard"}
             </Link>
             <button
               type="button"

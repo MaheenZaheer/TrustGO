@@ -1485,10 +1485,10 @@ export default function PassengerPage() {
             ◷ My Rides
           </Link>
           <Link
-            href="/driver"
+            href="/login"
             className="shrink-0 rounded-xl px-4 py-3 text-sm font-medium text-[#315b55] transition hover:bg-[#e0f2eb]"
           >
-            🚘 Driver Portal
+            Sign in to a driver account
           </Link>
         </nav>
 
@@ -2242,6 +2242,9 @@ export default function PassengerPage() {
                         </button>
                       ))}
                     </div>
+                    <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+                      This records your preferred payment method with the ride. TrustGO does not currently process card or wallet payments, and selecting either does not charge you.
+                    </p>
                   </div>
                 </div>
               )}
@@ -2620,16 +2623,19 @@ export default function PassengerPage() {
                               {ride.payment_method || "cash"} (
                               {ride.payment_status || "pending"})
                             </span>
+                            <span>Base {formatCurrencyPkr(ride.base_fare)}</span>
                             <span>
-                              {formatCurrencyPkr(ride.base_fare)} +{" "}
-                              {formatCurrencyPkr(ride.rate_per_km)}/km
+                              Distance fare {formatCurrencyPkr(ride.additional_fare)}
                             </span>
                           </div>
-                          <span className="text-sm font-extrabold text-[#078879]">
-                            {formatCurrencyPkr(
-                              ride.final_fare ?? ride.estimated_fare
-                            )}
-                          </span>
+                          <div className="text-right">
+                            <span className="block text-[10px] font-semibold uppercase tracking-wide text-[#718c85]">
+                              {ride.final_fare != null ? "Final fare" : "Estimated fare"}
+                            </span>
+                            <span className="text-sm font-extrabold text-[#078879]">
+                              {formatCurrencyPkr(ride.final_fare ?? ride.estimated_fare)}
+                            </span>
+                          </div>
                         </div>
 
                         {rideDriver && (

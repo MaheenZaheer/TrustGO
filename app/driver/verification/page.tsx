@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { DocumentPreviewDialog } from "@/components/DocumentPreviewDialog";
 import {
   DRIVER_DOCUMENT_LABELS,
   DRIVER_DOCUMENT_MAX_SIZE,
@@ -32,7 +33,7 @@ type VerificationDocument = {
 type VerificationApplication = {
   id: string;
   vehicle_id: string;
-  status: "pending" | "approved" | "rejected";
+  status: "draft" | "pending" | "approved" | "rejected";
   submitted_at: string;
   reviewed_at: string | null;
   rejection_reason: string | null;
@@ -117,8 +118,14 @@ export default function DriverVerificationPage() {
   const [uploadStates, setUploadStates] = useState<
     Partial<Record<DriverDocumentType, UploadItemState>>
   >({});
-  const [signedUrls, setSignedUrls] = useState<Record<string, string>>({});
   const [openingDocId, setOpeningDocId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{
+    document: VerificationDocument;
+    signedUrl: string;
+  } | null>(null);
+  const [downloadDocId, setDownloadDocId] = useState<string | null>(null);
+  const [confirmSubmit, setConfirmSubmit] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -171,6 +178,10 @@ export default function DriverVerificationPage() {
     files: File[]
   ) {
     if (!vehicleId || files.length === 0) return;
+    if (files.length > 1) {
+      setError("Choose one file for this document slot. Replace it later if you need to correct it.");
+      return;
+    }
     setUploadingType(documentType);
     setError("");
     setMessage("");
@@ -231,7 +242,7 @@ export default function DriverVerificationPage() {
 
       await refreshVerification();
       setMessage(
-        `${DRIVER_DOCUMENT_LABELS[documentType]} saved in private storage. Your application remains pending review.`
+        `${DRIVER_DOCUMENT_LABELS[documentType]} saved securely to your draft. It will not be sent to administrators until you submit it.`
       );
     } catch (uploadError) {
       const msg =
@@ -256,11 +267,11 @@ export default function DriverVerificationPage() {
     }
   }
 
-  async function openDocument(documentId: string) {
+  async function openDocument(document: VerificationDocument) {
     setError("");
-    setOpeningDocId(documentId);
+    setOpeningDocId(document.id);
     try {
-      const params = new URLSearchParams({ documentId });
+      const params = new URLSearchParams({ documentId: document.id });
       const response = await fetch(
         `/api/driver/verification/documents?${params}`,
         { cache: "no-store" }
@@ -269,7 +280,7 @@ export default function DriverVerificationPage() {
         signedUrl: string;
         expiresInSeconds: number;
       }>(response);
-      setSignedUrls((current) => ({ ...current, [documentId]: result.signedUrl }));
+      setPreview({ document, signedUrl: result.signedUrl });
     } catch (openError) {
       setError(
         openError instanceof Error
@@ -281,8 +292,66 @@ export default function DriverVerificationPage() {
     }
   }
 
+  async function downloadDocument(document: VerificationDocument) {
+    setDownloadDocId(document.id);
+    setError("");
+    try {
+      const params = new URLSearchParams({ documentId: document.id, download: "1" });
+      const response = await fetch(
+        `/api/driver/verification/documents?${params}`,
+        { cache: "no-store" }
+      );
+      const result = await readApiResponse<{ signedUrl: string }>(response);
+      window.location.assign(result.signedUrl);
+    } catch (downloadError) {
+      setError(
+        downloadError instanceof Error
+          ? downloadError.message
+          : "The document download could not be prepared."
+      );
+    } finally {
+      setDownloadDocId(null);
+    }
+  }
+
+  async function submitApplication() {
+    if (!currentApplication || missingTypes.length > 0 || uploadingType) return;
+    setSubmitting(true);
+    setError("");
+    try {
+      const response = await fetch("/api/driver/verification/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ applicationId: currentApplication.id }),
+      });
+      const result = await readApiResponse<{
+        application: VerificationApplication;
+        adminNotified: boolean;
+      }>(response);
+      setData((previous) =>
+        previous ? { ...previous, application: result.application } : previous
+      );
+      setConfirmSubmit(false);
+      setMessage(
+        result.adminNotified
+          ? "Application submitted. TrustGO administrators have been notified. Online availability stays locked until approval."
+          : "Application submitted for administrator review. Online availability stays locked until approval."
+      );
+    } catch (submitError) {
+      setError(
+        submitError instanceof Error
+          ? submitError.message
+          : "The application could not be submitted. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
   const currentApplication = data?.application ?? null;
-  const canUpload = currentApplication?.status !== "approved";
+  const canUpload =
+    currentApplication?.status !== "approved" &&
+    currentApplication?.status !== "pending";
   const docsByType = new Map<DriverDocumentType, VerificationDocument[]>();
   for (const doc of data?.documents ?? []) {
     const existing = docsByType.get(doc.document_type) ?? [];
@@ -330,7 +399,7 @@ export default function DriverVerificationPage() {
             </p>
           </div>
 
-          {data && data.vehicles.length > 0 && (
+          {data && !loading && (
             <div className="rounded-2xl border border-[#dcece5] bg-white px-4 py-3 text-right shadow-sm">
               <p className="text-[11px] font-bold uppercase tracking-wider text-[#607a75]">
                 Required Progress
@@ -385,6 +454,8 @@ export default function DriverVerificationPage() {
                           ? "bg-red-50 text-red-700"
                           : currentApplication?.status === "pending"
                             ? "bg-amber-50 text-amber-800"
+                            : currentApplication?.status === "draft"
+                              ? "bg-blue-50 text-blue-800"
                             : "bg-gray-100 text-gray-700"
                     }`}
                   >
@@ -397,6 +468,15 @@ export default function DriverVerificationPage() {
                     Upload your first document below to start your verification application.
                     Driver availability remains disabled until an administrator approves your documents and vehicle.
                   </p>
+                )}
+
+                {currentApplication?.status === "draft" && (
+                  <div className="mt-3 rounded-xl border border-blue-200 bg-blue-50 p-3.5 text-sm text-blue-950">
+                    <p className="font-bold">Draft · not sent for review</p>
+                    <p className="mt-1 text-xs leading-5">
+                      Upload and check all six required document types. Your application is sent only after you choose Submit Application for Review and confirm.
+                    </p>
+                  </div>
                 )}
 
                 {currentApplication?.status === "pending" && (
@@ -414,7 +494,7 @@ export default function DriverVerificationPage() {
                       </p>
                     ) : (
                       <p className="rounded-xl bg-amber-50 p-3 text-xs font-medium text-amber-900">
-                        Missing ({missingTypes.length}):{" "}
+                      Missing ({missingTypes.length}):{" "}
                         {missingTypes
                           .map((t) => DRIVER_DOCUMENT_LABELS[t])
                           .join(", ")}
@@ -574,7 +654,7 @@ export default function DriverVerificationPage() {
                                   ? "Accepted: JPEG, PNG, WebP"
                                   : "Accepted: PDF, JPEG, PNG, WebP"}
                                 {documentType === "vehicle_photo"
-                                  ? " · Multiple allowed"
+                                  ? " · One clear image"
                                   : ""}
                               </p>
                             </div>
@@ -599,7 +679,9 @@ export default function DriverVerificationPage() {
                                 }`}
                               >
                                 {latestDoc
-                                  ? `Uploaded (${existingDocs.length})`
+                                  ? existingDocs.length > 1
+                                    ? `Uploaded · ${existingDocs.length} versions`
+                                    : "Uploaded"
                                   : isRequired
                                     ? "Missing"
                                     : "Not added"}
@@ -672,7 +754,6 @@ export default function DriverVerificationPage() {
                                   ? "image/jpeg,image/png,image/webp"
                                   : "application/pdf,image/jpeg,image/png,image/webp"
                               }
-                              multiple={documentType === "vehicle_photo"}
                               disabled={Boolean(uploadingType)}
                               onChange={(event) => {
                                 const input = event.currentTarget;
@@ -688,6 +769,32 @@ export default function DriverVerificationPage() {
                     );
                   })}
                 </div>
+              </section>
+            )}
+
+            {currentApplication?.status === "draft" && (
+              <section className="rounded-2xl border border-[#b8ddd0] bg-white p-5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <h2 className="text-base font-extrabold">Ready to request review?</h2>
+                    <p className="mt-1 text-sm text-[#607a75]">
+                      {missingTypes.length === 0
+                        ? "All six required document types are present. Check them, then submit when you are ready."
+                        : `Upload ${missingTypes.length} more required ${missingTypes.length === 1 ? "document type" : "document types"} to continue.`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={missingTypes.length > 0 || Boolean(uploadingType) || submitting}
+                    onClick={() => setConfirmSubmit(true)}
+                    className="rounded-xl bg-[#078879] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Submit Application for Review
+                  </button>
+                </div>
+                <p className="mt-3 text-xs text-[#607a75]">
+                  Online availability stays locked until an administrator approves your application and verifies the vehicle.
+                </p>
               </section>
             )}
 
@@ -721,37 +828,14 @@ export default function DriverVerificationPage() {
                         </p>
                       </div>
 
-                      {signedUrls[document.id] ? (
-                        <div className="flex items-center gap-3 text-xs">
-                          <a
-                            href={signedUrls[document.id]}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            referrerPolicy="no-referrer"
-                            className="rounded-lg bg-[#078879] px-3 py-1.5 font-bold text-white hover:bg-[#066e62]"
-                          >
-                            Open (60s)
-                          </a>
-                          <button
-                            type="button"
-                            onClick={() => void openDocument(document.id)}
-                            className="font-semibold text-[#315b55] underline"
-                          >
-                            Refresh
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={openingDocId === document.id}
-                          onClick={() => void openDocument(document.id)}
-                          className="rounded-lg border border-[#078879] px-3 py-1.5 text-xs font-bold text-[#078879] transition hover:bg-[#e0f2eb] disabled:opacity-50"
-                        >
-                          {openingDocId === document.id
-                            ? "Signing link..."
-                            : "View document"}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        disabled={openingDocId === document.id}
+                        onClick={() => void openDocument(document)}
+                        className="rounded-lg border border-[#078879] px-3 py-1.5 text-xs font-bold text-[#078879] transition hover:bg-[#e0f2eb] disabled:opacity-50"
+                      >
+                        {openingDocId === document.id ? "Opening preview…" : "Preview securely"}
+                      </button>
                     </li>
                   ))}
                 </ul>
@@ -760,6 +844,51 @@ export default function DriverVerificationPage() {
           </>
         ) : null}
       </div>
+      {confirmSubmit && currentApplication?.status === "draft" && (
+        <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-slate-950/60 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="submit-verification-title"
+            className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl"
+          >
+            <h2 id="submit-verification-title" className="text-lg font-extrabold text-[#183b38]">
+              Submit application for review?
+            </h2>
+            <p className="mt-2 text-sm leading-6 text-[#607a75]">
+              TrustGO administrators will review your six required documents and vehicle. After submission, you cannot replace documents until an administrator makes a decision. You must remain offline until approval.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setConfirmSubmit(false)}
+                className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55] disabled:opacity-50"
+              >
+                Keep editing
+              </button>
+              <button
+                type="button"
+                disabled={submitting || missingTypes.length > 0 || Boolean(uploadingType)}
+                onClick={() => void submitApplication()}
+                className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
+              >
+                {submitting ? "Submitting…" : "Confirm submission"}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+      {preview && (
+        <DocumentPreviewDialog
+          title={DRIVER_DOCUMENT_LABELS[preview.document.document_type]}
+          contentType={preview.document.content_type}
+          signedUrl={preview.signedUrl}
+          onClose={() => setPreview(null)}
+          downloading={downloadDocId === preview.document.id}
+          onDownload={() => void downloadDocument(preview.document)}
+        />
+      )}
     </main>
   );
 }

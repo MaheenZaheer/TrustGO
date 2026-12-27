@@ -925,6 +925,7 @@ test("driver verification APIs reject non-driver access before reading or signin
     ["app/api/driver/verification/route.ts", "GET"],
     ["app/api/driver/verification/documents/route.ts", "GET"],
     ["app/api/driver/verification/documents/route.ts", "POST"],
+    ["app/api/driver/verification/submit/route.ts", "POST"],
   ];
 
   for (const [file, method] of protectedRoutes) {
@@ -940,6 +941,11 @@ test("driver verification APIs reject non-driver access before reading or signin
       },
       "@/lib/api/response": response,
       "@/lib/api/validation": validation,
+      "@/lib/supabase/server": {
+        createServiceRoleClient: () => {
+          throw new Error("Unauthorized request must not create an admin client.");
+        },
+      },
       "@/lib/driver-verification": {
         DRIVER_DOCUMENT_BUCKET: "trustgo-driver-verification",
         DRIVER_DOCUMENT_MAX_SIZE: 10 * 1024 * 1024,
@@ -969,6 +975,7 @@ test("driver verification APIs reject non-driver access before reading or signin
 test("driver document signed URLs require document ownership and are not cacheable", async () => {
   const filters = [];
   let signedPath;
+  const signedDownloadModes = [];
   const query = {
     select: () => query,
     eq: (column, value) => {
@@ -1005,8 +1012,9 @@ test("driver document signed URLs require document ownership and are not cacheab
         isDriverDocumentType: () => true,
       },
       "@/lib/supabase/driver-verification-storage": {
-        createPrivateDriverDocumentSignedUrl: async (path) => {
+        createPrivateDriverDocumentSignedUrl: async (path, download) => {
           signedPath = path;
+          signedDownloadModes.push(download);
           return {
             data: { signedUrl: "https://storage.example/private-document" },
             error: null,
@@ -1028,7 +1036,16 @@ test("driver document signed URLs require document ownership and are not cacheab
   assert.equal(result.status, 200);
   assert.equal(result.headers.get("Cache-Control"), "private, no-store");
   assert.equal(signedPath, "driver/application/cnic_front/file.jpg");
+  assert.deepEqual(signedDownloadModes, [false]);
   assert.ok(filters.some(([column, value]) => column === "driver_id" && value === "owned-driver-id"));
+
+  const explicitDownload = await route.GET(
+    new Request(
+      "https://trustgo.example/api/driver/verification/documents?documentId=11111111-1111-4111-8111-111111111111&download=1"
+    )
+  );
+  assert.equal(explicitDownload.status, 200);
+  assert.deepEqual(signedDownloadModes, [false, true]);
 });
 
 test("driver document upload rejects forged MIME signatures before storage access", async () => {
@@ -1119,6 +1136,12 @@ test("driver document upload creates an application in driver_verification_appli
                 filters.push([column, value]);
                 return query;
               },
+              in: (column, value) => {
+                filters.push([column, value]);
+                return query;
+              },
+              order: () => query,
+              limit: () => query,
               maybeSingle: async () => ({ data: null, error: null }),
             };
             return query;
@@ -1210,6 +1233,7 @@ test("driver document upload creates an application in driver_verification_appli
   assert.deepEqual(insertedApplication, {
     driver_id: driverId,
     vehicle_id: vehicleId,
+    status: "draft",
   });
   assert.ok(uploadedPath.startsWith(`${driverId}/${applicationId}/cnic_front/`));
   assert.equal(insertedDocument.application_id, applicationId);
@@ -1322,8 +1346,11 @@ test("driver document upload returns a clear 503 when the private bucket is miss
         const query = {
           select: () => query,
           eq: () => query,
+          in: () => query,
+          order: () => query,
+          limit: () => query,
           maybeSingle: async () => ({
-            data: { id: applicationId, vehicle_id: vehicleId },
+            data: { id: applicationId, vehicle_id: vehicleId, status: "draft" },
             error: null,
           }),
         };
@@ -2044,6 +2071,127 @@ test("driver verification migration keeps the bucket private and forbids direct 
     migration,
     /CREATE OR REPLACE FUNCTION public\.get_nearby_available_drivers_for_category/
   );
+});
+
+test("driver verification submission requires an authenticated owner and notifies active administrators", async () => {
+  const applicationId = "33333333-3333-4333-8333-333333333333";
+  const adminNotifications = [];
+  const rpcCalls = [];
+  const supabase = {
+    schema: () => supabase,
+    rpc: async (name, args) => {
+      rpcCalls.push([name, args]);
+      return {
+        data: {
+          id: applicationId,
+          status: "pending",
+          submitted_at: "2026-12-27T10:00:00.000Z",
+        },
+        error: null,
+      };
+    },
+  };
+  const serviceClient = {
+    schema: () => serviceClient,
+    from: (table) => {
+      if (table === "users") {
+        return {
+          select: () => ({
+            eq: () => ({
+              eq: async () => ({ data: [{ id: "admin-one" }, { id: "admin-two" }], error: null }),
+            }),
+          }),
+        };
+      }
+      assert.equal(table, "notifications");
+      return {
+        insert: async (rows) => {
+          adminNotifications.push(...rows);
+          return { error: null };
+        },
+      };
+    },
+  };
+  const route = loadTypeScript("app/api/driver/verification/submit/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase, user: { id: "driver-one" } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => serviceClient,
+    },
+  });
+
+  const result = await route.POST(
+    new Request("https://trustgo.example/api/driver/verification/submit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ applicationId }),
+    })
+  );
+
+  assert.equal(result.status, 200);
+  assert.deepEqual(rpcCalls, [["submit_driver_verification_application", { p_application_id: applicationId }]]);
+  assert.equal(result.body.data.adminNotified, true);
+  assert.equal(adminNotifications.length, 2);
+  assert.ok(adminNotifications.every((item) => item.type === "driver_application_submitted"));
+});
+
+test("driver verification submission maps an incomplete draft to a conflict", async () => {
+  const route = loadTypeScript("app/api/driver/verification/submit/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({
+        supabase: {
+          schema: () => ({
+            rpc: async () => ({
+              data: null,
+              error: { message: "All six required verification documents must be uploaded before submission." },
+            }),
+          }),
+        },
+        user: { id: "driver-one" },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("Incomplete application must not notify administrators.");
+      },
+    },
+  });
+
+  const originalConsoleError = console.error;
+  console.error = () => {};
+  let result;
+  try {
+    result = await route.POST(
+      new Request("https://trustgo.example/api/driver/verification/submit", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ applicationId: "33333333-3333-4333-8333-333333333333" }),
+      })
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.equal(result.status, 409);
+  assert.match(result.body.error.message, /six required document types/i);
+});
+
+test("verification draft migration separates upload collection from administrator review", () => {
+  const migration = fs.readFileSync(
+    path.resolve(__dirname, "..", "supabase/migrations/014_driver_verification_draft_submission.sql"),
+    "utf8"
+  );
+  assert.match(migration, /status IN \('draft', 'pending', 'approved', 'rejected'\)/);
+  assert.match(migration, /submit_driver_verification_application/);
+  assert.match(migration, /All six required verification documents/);
+  assert.match(migration, /status = 'draft'/);
+  assert.match(migration, /status = 'pending'/);
+  assert.doesNotMatch(migration, /DROP TABLE|DELETE FROM public\.driver_verification_documents/i);
 });
 
 test("keeps approved nearby-driver RPC argument names aligned with migration 009", () => {
@@ -3416,17 +3564,21 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
         const q = {
           select: () => q,
           eq: (c, v) => { filters[c] = v; return q; },
+          in: (c, v) => { filters[c] = v; return q; },
+          order: () => q,
           limit: () => q,
           maybeSingle: async () => ({
             data:
               dbState.application &&
-              (!filters.status || dbState.application.status === filters.status)
+              (!filters.status || (Array.isArray(filters.status)
+                ? filters.status.includes(dbState.application.status)
+                : dbState.application.status === filters.status))
                 ? dbState.application
                 : null,
             error: null,
           }),
           insert: (payload) => {
-            dbState.application = { id: applicationId, ...payload, status: "pending" };
+            dbState.application = { id: applicationId, ...payload };
             return { select: () => ({ single: async () => ({ data: dbState.application, error: null }) }) };
           },
         };
@@ -3609,6 +3761,18 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
         if (args.p_decision === "approved") dbState.vehicle.is_verified = true;
         return { data: dbState.application, error: null };
       }
+      if (fn === "submit_driver_verification_application") {
+        if (!dbState.application || dbState.application.status !== "draft") {
+          return { data: null, error: { message: "Only your own draft application can be submitted." } };
+        }
+        const present = new Set(dbState.documents.map((document) => document.document_type));
+        if (driverVerification.REQUIRED_DRIVER_DOCUMENT_TYPES.some((type) => !present.has(type))) {
+          return { data: null, error: { message: "All six required verification documents must be uploaded before submission." } };
+        }
+        dbState.application.status = "pending";
+        dbState.application.submitted_at = new Date().toISOString();
+        return { data: dbState.application, error: null };
+      }
       if (fn === "verify_ride_pin") {
         return { data: args.p_pin === dbState.pinCode, error: null };
       }
@@ -3660,7 +3824,7 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
     },
   };
 
-  // 1. Driver uploads all 6 required docs and remains pending; cannot go online yet
+  // 1. Uploading six documents creates a private draft; it is not reviewable or eligible online.
   const docsRoute = loadTypeScript("app/api/driver/verification/documents/route.ts", sharedMocks);
   const locationRoute = loadTypeScript("app/api/driver/location/route.ts", sharedMocks);
   const jpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
@@ -3680,6 +3844,20 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
     })
   );
   assert.equal(blockedOnline.status, 403);
+
+  const submitVerificationRoute = loadTypeScript(
+    "app/api/driver/verification/submit/route.ts",
+    sharedMocks
+  );
+  const submittedApplication = await submitVerificationRoute.POST(
+    new Request("https://trustgo.example/api/driver/verification/submit", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ applicationId }),
+    })
+  );
+  assert.equal(submittedApplication.status, 200);
+  assert.equal(dbState.application.status, "pending");
 
   // 2. Admin approves driver & verifies gender -> driver goes online
   const decisionRoute = loadTypeScript("app/api/admin/drivers/decision/route.ts", sharedMocks);

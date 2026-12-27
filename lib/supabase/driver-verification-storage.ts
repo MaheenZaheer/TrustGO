@@ -145,11 +145,14 @@ export async function removePrivateDriverDocument(path: string) {
     .remove([path]);
 }
 
-export async function createPrivateDriverDocumentSignedUrl(path: string) {
+export async function createPrivateDriverDocumentSignedUrl(
+  path: string,
+  download = false
+) {
   assertValidStoragePath(path);
   return createStorageAdminClient()
     .storage.from(DRIVER_DOCUMENT_BUCKET)
     .createSignedUrl(path, DRIVER_DOCUMENT_SIGNED_URL_SECONDS, {
-      download: true,
+      ...(download ? { download: true } : {}),
     });
 }

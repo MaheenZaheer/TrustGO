@@ -394,6 +394,9 @@ export default function PassengerRidesPage() {
                     </div>
 
                     <div className="text-right">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#718c85]">
+                        {ride.final_fare != null ? "Final fare" : "Estimated fare"}
+                      </p>
                       <p className="text-xl font-extrabold text-[#078879]">
                         {formatCurrencyPkr(
                           ride.final_fare ?? ride.estimated_fare
@@ -455,9 +458,14 @@ export default function PassengerRidesPage() {
                       <div className="flex justify-between">
                         <span>Additional / distance fare</span>
                         <span className="font-semibold text-[#183b38]">
-                          {formatCurrencyPkr(ride.additional_fare ?? 0)}
+                          {formatCurrencyPkr(ride.additional_fare)}
                         </span>
                       </div>
+                      {ride.payment_method && ride.payment_method !== "cash" && (
+                        <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+                          This payment method was recorded with the ride. Card and wallet processing are not connected, and no online payment was charged by TrustGO.
+                        </p>
+                      )}
                       <div className="flex justify-between">
                         <span>Payment method & status</span>
                         <span className="font-semibold uppercase text-[#183b38]">

@@ -18,6 +18,7 @@ export async function GET(request: Request) {
       new URL(request.url).searchParams.get("documentId"),
       "document ID"
     );
+    const download = new URL(request.url).searchParams.get("download") === "1";
     const { data: document, error } = await supabase
       .schema("public")
       .from("driver_verification_documents")
@@ -44,7 +45,8 @@ export async function GET(request: Request) {
     let signedResult;
     try {
       signedResult = await createPrivateDriverDocumentSignedUrl(
-        document.storage_path
+        document.storage_path,
+        download
       );
     } catch (storageError) {
       const failure = describeDriverDocumentStorageError(
