@@ -284,8 +284,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const bookingRecord = Array.isArray(booking) ? booking[0] : booking;
-    return apiSuccess({ booking: bookingRecord as RideRecord }, 201);
+    const bookingRecord = (Array.isArray(booking) ? booking[0] : booking) as RideRecord;
+    if (
+      (bookingRecord.status !== undefined && bookingRecord.status !== "pending") ||
+      (bookingRecord.driver_id !== undefined && bookingRecord.driver_id !== null)
+    ) {
+      console.error("[POST /api/rides/book] unexpected initial booking state", {
+        rideId: bookingRecord.id,
+        status: bookingRecord.status,
+        driverId: bookingRecord.driver_id,
+      });
+    }
+    return apiSuccess({ booking: bookingRecord }, 201);
   } catch (error) {
     return apiErrorResponse(error, "POST /api/rides/book");
   }

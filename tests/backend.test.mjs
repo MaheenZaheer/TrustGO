@@ -3945,6 +3945,9 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
         dbState.pinCode = args.p_pin;
         return { data: true, error: null };
       }
+      if (fn === "driver_matches_ride_gender") {
+        return { data: true, error: null };
+      }
       if (fn === "get_driver_earnings_summary") {
         return { data: [{ completed_rides: 0, paid_rides: 0, total_paid_fares: 0 }], error: null };
       }
@@ -4502,4 +4505,123 @@ test("driver pending rides exclude mismatched vehicle categories and admin alert
   assert.equal(patchRes.body.data.alert.acknowledged, true);
   assert.equal("acknowledged" in updatePayloads[0].payload, false);
   assert.equal(auditCalls[0].action, "acknowledge_safety_alert");
+});
+
+test("accept route enforces authoritative gender-matching RPC and maps trigger errors safely", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const passengerId = "55555555-5555-4555-8555-555555555555";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+
+  const query = (data, error = null) => {
+    const builder = {
+      select: () => builder,
+      eq: () => builder,
+      is: () => builder,
+      limit: () => builder,
+      maybeSingle: async () => ({ data, error }),
+    };
+    return builder;
+  };
+
+  function makeAcceptRoute({ rpcMatches = true, updateError = null }) {
+    let updateAttempted = false;
+    const supabase = {
+      schema: () => supabase,
+      rpc: async (fn, args) => {
+        assert.equal(fn, "driver_matches_ride_gender");
+        assert.equal(args.p_passenger_id, passengerId);
+        assert.equal(args.p_driver_id, driverId);
+        return { data: rpcMatches, error: null };
+      },
+      from: (table) => {
+        if (table === "rides") {
+          return {
+            ...query({
+              id: rideId,
+              passenger_id: passengerId,
+              ride_category: "Standard",
+              ride_type: "Standard",
+              driver_gender_preference: "male",
+            }),
+            update: () => {
+              updateAttempted = true;
+              return query(null, updateError);
+            },
+          };
+        }
+        if (table === "driver_locations") {
+          return query({
+            is_online: true,
+            is_available: true,
+            updated_at: new Date().toISOString(),
+          });
+        }
+        if (table === "vehicles") {
+          return query({ id: vehicleId, vehicle_type: "Standard", is_verified: true });
+        }
+        if (table === "driver_verification_applications") {
+          return query({ id: "approved-app" });
+        }
+        if (table === "users") {
+          return query({
+            gender: "female",
+            gender_verified: true,
+            accept_male_passengers: true,
+          });
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+    };
+
+    const route = loadTypeScript("app/api/driver/rides/accept/route.ts", {
+      "@/lib/api/driver": {
+        requireDriver: async () => ({ supabase, user: { id: driverId } }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/driver-eligibility": driverEligibility,
+    });
+    return { route, wasUpdateAttempted: () => updateAttempted };
+  }
+
+  const genderBlocked = makeAcceptRoute({ rpcMatches: false });
+  const genderRes = await genderBlocked.route.POST(
+    new Request("https://trustgo.example/api/driver/rides/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, vehicleId }),
+    })
+  );
+  assert.equal(genderRes.status, 403);
+  assert.equal(genderRes.body.error.code, "DRIVER_REQUIRED");
+  assert.equal(genderBlocked.wasUpdateAttempted(), false);
+
+  const verificationBlocked = makeAcceptRoute({
+    rpcMatches: true,
+    updateError: { message: "The driver identity documents have not been verified." },
+  });
+  const verificationRes = await verificationBlocked.route.POST(
+    new Request("https://trustgo.example/api/driver/rides/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, vehicleId }),
+    })
+  );
+  assert.equal(verificationRes.status, 403);
+  assert.match(verificationRes.body.error.message, /verification application must be approved/i);
+
+  const activeRideBlocked = makeAcceptRoute({
+    rpcMatches: true,
+    updateError: { message: "A driver can only accept one active ride at a time." },
+  });
+  const activeRideRes = await activeRideBlocked.route.POST(
+    new Request("https://trustgo.example/api/driver/rides/accept", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, vehicleId }),
+    })
+  );
+  assert.equal(activeRideRes.status, 409);
+  assert.match(activeRideRes.body.error.message, /already have an active ride/i);
 });

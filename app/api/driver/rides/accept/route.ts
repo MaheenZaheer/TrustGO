@@ -8,6 +8,70 @@ import {
 } from "@/lib/driver-eligibility";
 import type { RideRecord } from "@/lib/rides";
 
+function mapAcceptRideTriggerError(error: unknown): {
+  status: number;
+  message: string;
+} {
+  const message =
+    typeof error === "object" && error !== null && "message" in error
+      ? String((error as { message?: unknown }).message ?? "").toLowerCase()
+      : "";
+
+  if (message.includes("driver identity documents")) {
+    return {
+      status: 403,
+      message:
+        "Your driver verification application must be approved before accepting rides.",
+    };
+  }
+  if (message.includes("vehicle has not been verified")) {
+    return {
+      status: 403,
+      message: "Your selected vehicle must be verified before accepting rides.",
+    };
+  }
+  if (
+    message.includes("gender preference") ||
+    message.includes("gender matching") ||
+    message.includes("female driver")
+  ) {
+    return {
+      status: 403,
+      message:
+        "You are not eligible to accept this ride under gender matching rules.",
+    };
+  }
+  if (message.includes("one active ride")) {
+    return {
+      status: 409,
+      message:
+        "You already have an active ride. Finish it before accepting another booking.",
+    };
+  }
+  if (
+    message.includes("no longer online") ||
+    message.includes("current online")
+  ) {
+    return {
+      status: 409,
+      message:
+        "Go online with a recent GPS location before accepting a booking.",
+    };
+  }
+  if (message.includes("rejected booking")) {
+    return {
+      status: 409,
+      message: "You have already dismissed this booking.",
+    };
+  }
+
+  return {
+    status: 409,
+    message:
+      "This booking could not be accepted. Check your eligibility and try again.",
+  };
+}
+
 export async function POST(request: Request) {
   try {
     const { supabase, user } = await requireDriver(request);
@@ -27,7 +91,7 @@ export async function POST(request: Request) {
       await Promise.all([
         supabase
           .from("rides")
-          .select("id, ride_category, ride_type, driver_gender_preference")
+          .select("id, passenger_id, ride_category, ride_type, driver_gender_preference")
           .eq("id", rideId)
           .eq("status", "pending")
           .is("driver_id", null)
@@ -136,6 +200,33 @@ export async function POST(request: Request) {
       );
     }
 
+    if (ride.passenger_id) {
+      const { data: genderMatches, error: genderCheckError } = await supabase
+        .schema("public")
+        .rpc("driver_matches_ride_gender", {
+          p_passenger_id: ride.passenger_id,
+          p_driver_id: user.id,
+          p_ride_category: ride.ride_category ?? ride.ride_type,
+          p_driver_gender_preference: ride.driver_gender_preference ?? "either",
+        });
+
+      if (genderCheckError) {
+        throw new ApiError(
+          "INTERNAL_ERROR",
+          "Your gender-matching eligibility could not be verified.",
+          500,
+          genderCheckError
+        );
+      }
+      if (genderMatches !== true) {
+        throw new ApiError(
+          "DRIVER_REQUIRED",
+          "You are not eligible to accept this ride under gender matching rules.",
+          403
+        );
+      }
+    }
+
     const { data, error } = await supabase
       .from("rides")
       .update({
@@ -150,10 +241,11 @@ export async function POST(request: Request) {
       .maybeSingle();
 
     if (error) {
+      const mapped = mapAcceptRideTriggerError(error);
       throw new ApiError(
-        "BOOKING_CONFLICT",
-        "This booking could not be accepted. Check your eligibility and try again.",
-        409,
+        mapped.status === 403 ? "DRIVER_REQUIRED" : "BOOKING_CONFLICT",
+        mapped.message,
+        mapped.status,
         error
       );
     }

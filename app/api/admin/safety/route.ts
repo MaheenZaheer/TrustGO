@@ -58,7 +58,7 @@ export async function GET(request: Request) {
     }
 
     const incidents = incidentsResult.data ?? [];
-    const alerts = ((alertsResult.data ?? []) as Array<{
+    const alerts = (alertsResult.data ?? []) as Array<{
       id: string;
       ride_id: string;
       alert_type: string;
@@ -67,10 +67,7 @@ export async function GET(request: Request) {
       acknowledged_by: string | null;
       acknowledged_at: string | null;
       created_at: string;
-    }>).map((row) => ({
-      ...row,
-      acknowledged: row.acknowledged_at !== null,
-    }));
+    }>;
 
     const alertRideIds = [
       ...new Set(
