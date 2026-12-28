@@ -191,28 +191,31 @@ export default function AdminSafetyPage() {
     }
   }
 
-  async function deactivateReportedUser(report: FraudReport) {
+  async function deleteReportedUser(report: FraudReport) {
     if (!report.mismatch_target_user_id) return;
-    setBusyId(`deactivate-${report.ride_id}`);
+    const confirmed = window.confirm(
+      `Delete the ${report.targetRole} account (${report.targetName})? This removes the app data and the login account.`
+    );
+    if (!confirmed) return;
+    setBusyId(`delete-${report.ride_id}`);
     setError("");
     setMessage("");
     try {
-      const response = await fetch("/api/admin/users/status", {
-        method: "PATCH",
+      const response = await fetch("/api/admin/users/delete", {
+        method: "DELETE",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           userId: report.mismatch_target_user_id,
-          isActive: false,
         }),
       });
-      await readApiResponse<{ user: unknown }>(response);
+      await readApiResponse<{ deleted: unknown }>(response);
       setMessage(
-        `${report.targetRole} account (${report.targetName}) deactivated.`
+        `${report.targetRole} account (${report.targetName}) and its app data deleted.`
       );
       await loadSafety();
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Could not deactivate account."
+        err instanceof Error ? err.message : "Could not delete account."
       );
     } finally {
       setBusyId("");
@@ -371,16 +374,16 @@ export default function AdminSafetyPage() {
                     />
                   )}
                   <div className="flex flex-wrap gap-2">
-                    {report.mismatch_target_user_id && report.targetIsActive !== false && (
+                    {report.mismatch_target_user_id && (
                       <button
                         type="button"
-                        disabled={busyId === `deactivate-${report.ride_id}`}
-                        onClick={() => void deactivateReportedUser(report)}
+                        disabled={busyId === `delete-${report.ride_id}`}
+                        onClick={() => void deleteReportedUser(report)}
                         className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
                       >
-                        {busyId === `deactivate-${report.ride_id}`
-                          ? "Deactivating..."
-                          : `Deactivate ${report.targetRole}`}
+                        {busyId === `delete-${report.ride_id}`
+                          ? "Deleting..."
+                          : `Delete ${report.targetRole} account`}
                       </button>
                     )}
                     {!report.admin_resolved_at && (
