@@ -450,9 +450,9 @@ The following is a progress summary based on the latest available development re
 | Ride lifecycle | Partially implemented |
 | Admin dashboard | Under development |
 | Driver document verification | Under development |
-| Mobile application | Planned |
-| SOS and emergency system | Planned |
-| Trusted contacts | Planned |
+| Mobile application | Passenger and driver apps implemented; device/backend verification pending |
+| SOS and emergency system | Incident recording implemented; external emergency delivery not integrated |
+| Trusted contacts | Implemented in the shared backend and passenger clients |
 | Live photo verification | Planned |
 | Complete route monitoring | Planned |
 | Cross-platform deployment | Planned |
@@ -481,7 +481,7 @@ Admin dashboard, user management, driver document verification and ride monitori
 
 **Stage 6 — Mobile Platform**
 
-React Native + Expo applications for passengers and drivers.
+Independent React Native + Expo applications for passengers and drivers. Setup and verification status are in [docs/MOBILE_APPS.md](docs/MOBILE_APPS.md).
 
 **Stage 7 — Safety System**
 
@@ -504,9 +504,15 @@ Future improvements may include:
 - Dedicated safety monitoring dashboard.
 - Performance and scalability improvements.
 
-### Mobile API Readiness (React Native + Expo Preparation)
+### Mobile applications
 
-The backend API layer is prepared for future React Native + Expo passenger and driver clients:
+The passenger and driver Expo applications are maintained independently at `apps/passenger-mobile` and `apps/driver-mobile`, and both connect to the existing TrustGO Supabase project and Bearer-enabled API routes. See [docs/MOBILE_APPS.md](docs/MOBILE_APPS.md) for prerequisites, environment setup, commands, backend requirements, build steps and current integration limits.
+
+`POST /api/rides/estimate` returns the server-calculated road distance, duration, route and fare from the configured active fare rates. Booking recalculates and validates these values independently.
+
+### Mobile API Integration
+
+The backend API layer supports the Passenger and Driver Expo clients:
 
 - **Authentication:** Every `/api/auth/me`, `/api/passenger/*`, `/api/driver/*`, `/api/rides/*`, and `/api/safety/*` route accepts `Authorization: Bearer <supabase_access_token>` in addition to web cookie sessions via `lib/api/auth.ts`.
 - **Envelope Format:** All endpoints return structured JSON (`{ success: true, data }` or `{ success: false, error: { code, message } }`) with no internal stack traces.
