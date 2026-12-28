@@ -112,27 +112,51 @@ export async function GET(request: Request) {
     const driverAcceptMalePassengers =
       driverProfileResult.data?.accept_male_passengers === true;
 
+    const candidatePendingRides = isApprovedDriver
+      ? ((pendingResult.data ?? []).filter(
+          (ride) =>
+            !rejectedRideIds.has(ride.id) &&
+            isVehicleEligibleForRide(
+              ride.ride_category ?? ride.ride_type ?? null,
+              approvedVehicleType,
+              true,
+              driverGender,
+              driverGenderVerified
+            ) &&
+            isDriverGenderMatchForRide({
+              driverGenderPreference: ride.driver_gender_preference ?? "either",
+              rideCategory: ride.ride_category ?? ride.ride_type,
+              driverGender,
+              driverGenderVerified,
+              driverAcceptMalePassengers,
+            })
+        ) as RideRecord[])
+      : [];
+
+    // Confirm candidate rides against the authoritative DB gender-matching RPC
+    // (covers passenger_gender rules, e.g. female passenger requesting a male driver).
+    let pendingRides: RideRecord[] = candidatePendingRides;
+    if (candidatePendingRides.length > 0) {
+      const checked = await Promise.all(
+        candidatePendingRides.map(async (ride) => {
+          if (!ride.passenger_id) return ride;
+          const { data: matches, error: matchError } = await supabase
+            .schema("public")
+            .rpc("driver_matches_ride_gender", {
+              p_passenger_id: ride.passenger_id,
+              p_driver_id: user.id,
+              p_ride_category: ride.ride_category ?? ride.ride_type,
+              p_driver_gender_preference: ride.driver_gender_preference ?? "either",
+            });
+          if (matchError) return null;
+          return matches === true ? ride : null;
+        })
+      );
+      pendingRides = checked.filter((ride): ride is RideRecord => ride !== null);
+    }
+
     return apiSuccess({
-      pendingRides: isApprovedDriver
-        ? ((pendingResult.data ?? []).filter(
-            (ride) =>
-              !rejectedRideIds.has(ride.id) &&
-              isVehicleEligibleForRide(
-                ride.ride_category ?? ride.ride_type ?? null,
-                approvedVehicleType,
-                true,
-                driverGender,
-                driverGenderVerified
-              ) &&
-              isDriverGenderMatchForRide({
-                driverGenderPreference: ride.driver_gender_preference ?? "either",
-                rideCategory: ride.ride_category ?? ride.ride_type,
-                driverGender,
-                driverGenderVerified,
-                driverAcceptMalePassengers,
-              })
-          ) as RideRecord[])
-        : [],
+      pendingRides,
       myRides: (assignedResult.data ?? []) as RideRecord[],
       earnings,
     });
