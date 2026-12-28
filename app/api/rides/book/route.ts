@@ -11,6 +11,7 @@ import {
   requireRouteDistance,
 } from "@/lib/api/validation";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 import { resolvePassengerDriverPreference } from "@/lib/driver-eligibility";
 import { haversineDistanceKm } from "@/lib/geo";
 import {
@@ -111,6 +112,12 @@ async function computeAuthoritativeRouteMetrics(
 export async function POST(request: NextRequest) {
   try {
     const { supabase, user } = await requirePassenger(request);
+    enforceRateLimit({
+      key: "rides:book",
+      identifier: user.id,
+      maxRequests: 10,
+      windowMs: 60_000,
+    });
 
     let body: unknown;
     try {

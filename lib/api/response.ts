@@ -15,6 +15,7 @@ export type ApiErrorCode =
   | "BOOKING_NOT_FOUND"
   | "BOOKING_CONFLICT"
   | "BOOKING_FAILED"
+  | "RATE_LIMITED"
   | "INTERNAL_ERROR";
 
 export class ApiError extends Error {
@@ -22,7 +23,8 @@ export class ApiError extends Error {
     readonly code: ApiErrorCode,
     message: string,
     readonly status: number,
-    readonly logDetail?: unknown
+    readonly logDetail?: unknown,
+    readonly retryAfterSeconds?: number
   ) {
     super(message);
     this.name = "ApiError";
@@ -45,7 +47,7 @@ export function apiErrorResponse(error: unknown, context: string) {
       console.error(`[${context}]`, error.logDetail);
     }
 
-    return NextResponse.json(
+    const res = NextResponse.json(
       {
         success: false,
         error: {
@@ -55,6 +57,10 @@ export function apiErrorResponse(error: unknown, context: string) {
       },
       { status: error.status }
     );
+    if (error.retryAfterSeconds && error.retryAfterSeconds > 0) {
+      res.headers.set("Retry-After", String(Math.ceil(error.retryAfterSeconds)));
+    }
+    return res;
   }
 
   console.error(`[${context}]`, error);

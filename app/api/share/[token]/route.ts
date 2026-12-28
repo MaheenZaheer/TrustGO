@@ -1,11 +1,18 @@
 import { createClient } from "@/lib/supabase/server";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
+import { enforceRateLimit, getClientIp } from "@/lib/api/rate-limit";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ token: string }> }
 ) {
   try {
+    enforceRateLimit({
+      key: "share:lookup",
+      identifier: getClientIp(request),
+      maxRequests: 30,
+      windowMs: 60_000,
+    });
     const { token } = await context.params;
     const cleanToken = token?.trim() ?? "";
     if (!cleanToken || cleanToken.length < 10 || cleanToken.length > 128) {

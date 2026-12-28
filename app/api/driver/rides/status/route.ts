@@ -1,6 +1,7 @@
 import { requireDriver } from "@/lib/api/driver";
 import { canDriverTransitionRide } from "@/lib/api/ride-transitions";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 import { isRecord, requireUuid } from "@/lib/api/validation";
 import { isValidRidePin } from "@/lib/safety";
 import type { RideRecord } from "@/lib/rides";
@@ -17,6 +18,12 @@ const DRIVER_STATUSES: DriverRideStatus[] = [
 export async function PATCH(request: Request) {
   try {
     const { supabase, user } = await requireDriver(request);
+    enforceRateLimit({
+      key: "driver:rides:status",
+      identifier: user.id,
+      maxRequests: 20,
+      windowMs: 60_000,
+    });
     let body: unknown;
     try {
       body = await request.json();

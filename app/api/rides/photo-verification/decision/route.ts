@@ -1,5 +1,6 @@
 import { requireAuthenticatedUser } from "@/lib/api/auth";
 import { apiErrorResponse, ApiError, apiPrivateSuccess } from "@/lib/api/response";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 import { isRecord, requireUuid } from "@/lib/api/validation";
 import {
   isLivePhotoRequiredForParticipants,
@@ -10,6 +11,12 @@ import { createServiceRoleClient } from "@/lib/supabase/server";
 export async function POST(request: Request) {
   try {
     const { supabase, user } = await requireAuthenticatedUser(request);
+    enforceRateLimit({
+      key: "rides:photo:decision",
+      identifier: user.id,
+      maxRequests: 15,
+      windowMs: 60_000,
+    });
 
     let body: unknown;
     try {

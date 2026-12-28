@@ -1,5 +1,6 @@
 import { requireAuthenticatedUser } from "@/lib/api/auth";
 import { apiErrorResponse, ApiError, apiPrivateSuccess } from "@/lib/api/response";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 import {
   isRecord,
   requireCoordinatePair,
@@ -9,6 +10,12 @@ import {
 export async function POST(request: Request) {
   try {
     const { supabase, user, profile } = await requireAuthenticatedUser(request);
+    enforceRateLimit({
+      key: "safety:sos",
+      identifier: user.id,
+      maxRequests: 5,
+      windowMs: 60_000,
+    });
     if (profile.role !== "passenger" && profile.role !== "driver") {
       throw new ApiError(
         "INVALID_REQUEST",

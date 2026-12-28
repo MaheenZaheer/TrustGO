@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { requireAuthenticatedUser } from "@/lib/api/auth";
 import { apiErrorResponse, ApiError, apiPrivateSuccess } from "@/lib/api/response";
+import { enforceRateLimit } from "@/lib/api/rate-limit";
 import { requireUuid } from "@/lib/api/validation";
 import {
   isAllowedLivePhotoMimeType,
@@ -215,6 +216,12 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const { supabase, user } = await requireAuthenticatedUser(request);
+    enforceRateLimit({
+      key: "rides:photo:upload",
+      identifier: user.id,
+      maxRequests: 15,
+      windowMs: 60_000,
+    });
     let formData: FormData;
     try {
       formData = await request.formData();
