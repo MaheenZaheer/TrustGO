@@ -108,6 +108,18 @@ export async function PATCH(request: Request) {
       .select("*")
       .maybeSingle();
     if (error) {
+      const errorMessage = String(error.message ?? "").toLowerCase();
+      if (
+        errorMessage.includes("photo match") ||
+        errorMessage.includes("live photo")
+      ) {
+        throw new ApiError(
+          "BOOKING_CONFLICT",
+          "Both participants must upload a live photo and approve each other before starting this female ride.",
+          409,
+          error
+        );
+      }
       throw new ApiError(
         "BOOKING_CONFLICT",
         "The booking status could not be updated.",

@@ -56,16 +56,22 @@ export async function GET(request: Request) {
       );
     }
 
-    const [activeSosResult, unacknowledgedAlertsResult] = await Promise.all([
-      db
-        .from("sos_incidents")
-        .select("id", { count: "exact", head: true })
-        .eq("status", "active"),
-      db
-        .from("safety_alerts")
-        .select("id", { count: "exact", head: true })
-        .is("acknowledged_at", null),
-    ]);
+    const [activeSosResult, unacknowledgedAlertsResult, openFraudReportsResult] =
+      await Promise.all([
+        db
+          .from("sos_incidents")
+          .select("id", { count: "exact", head: true })
+          .eq("status", "active"),
+        db
+          .from("safety_alerts")
+          .select("id", { count: "exact", head: true })
+          .is("acknowledged_at", null),
+        db
+          .from("ride_photo_verifications")
+          .select("ride_id", { count: "exact", head: true })
+          .eq("mismatch_blocked", true)
+          .is("admin_resolved_at", null),
+      ]);
 
     return apiSuccess({
       passengers: passengers.count ?? 0,
@@ -81,6 +87,9 @@ export async function GET(request: Request) {
       unacknowledgedAlerts: unacknowledgedAlertsResult.error
         ? 0
         : unacknowledgedAlertsResult.count ?? 0,
+      openFraudReports: openFraudReportsResult.error
+        ? 0
+        : openFraudReportsResult.count ?? 0,
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/admin/overview");

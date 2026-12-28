@@ -77,6 +77,7 @@ const driverVerificationStorage = loadTypeScript(
     "@/lib/driver-verification": driverVerification,
   }
 );
+const livePhotoVerification = loadTypeScript("lib/live-photo-verification.ts");
 const authRole = loadTypeScript("lib/auth/role.ts");
 
 function loadAuthApi(supabaseServerMock) {
@@ -875,6 +876,7 @@ test("every admin API requires the persisted admin authorization helper", async 
     ["app/api/admin/rides/route.ts", "GET"],
     ["app/api/admin/safety/route.ts", "GET"],
     ["app/api/admin/safety/route.ts", "PATCH"],
+    ["app/api/admin/safety/fraud-resolution/route.ts", "PATCH"],
     ["app/api/admin/audit/route.ts", "GET"],
   ];
 
@@ -907,6 +909,18 @@ test("every admin API requires the persisted admin authorization helper", async 
         }),
         describeDriverDocumentStorageError:
           driverVerificationStorage.describeDriverDocumentStorageError,
+      },
+      "@/lib/live-photo-verification": livePhotoVerification,
+      "@/lib/supabase/live-verification-storage": {
+        createPrivateLivePhotoSignedUrl: async () => ({
+          data: { signedUrl: "https://storage.example/live-signed" },
+          error: null,
+        }),
+      },
+      "@/lib/supabase/server": {
+        createServiceRoleClient: () => {
+          throw new Error("Should not create service role client before auth check.");
+        },
       },
     });
     const request = new Request(`https://trustgo.example/${file}`, {
@@ -3273,6 +3287,15 @@ test("admin safety PATCH updates SOS incident and records an admin audit entry",
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/live-photo-verification": livePhotoVerification,
+    "@/lib/supabase/live-verification-storage": {
+      createPrivateLivePhotoSignedUrl: async () => ({ data: null, error: null }),
+    },
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const res = await adminSafetyRoute.PATCH(
@@ -3419,6 +3442,15 @@ test("admin safety GET reads only live columns and derives alert state and locat
     "@/lib/api/audit": { recordAdminAuditLog: async () => {} },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/live-photo-verification": livePhotoVerification,
+    "@/lib/supabase/live-verification-storage": {
+      createPrivateLivePhotoSignedUrl: async () => ({ data: null, error: null }),
+    },
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const res = await adminSafetyRoute.GET(
@@ -3977,6 +4009,10 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
     "@/lib/api/ride-transitions": transitions,
     "@/lib/driver-eligibility": driverEligibility,
     "@/lib/driver-verification": driverVerification,
+    "@/lib/live-photo-verification": livePhotoVerification,
+    "@/lib/supabase/live-verification-storage": {
+      createPrivateLivePhotoSignedUrl: async () => ({ data: null, error: null }),
+    },
     "@/lib/pricing": pricing,
     "@/lib/safety": safety,
     "@/lib/geo": geo,
@@ -4484,6 +4520,15 @@ test("driver pending rides exclude mismatched vehicle categories and admin alert
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/live-photo-verification": livePhotoVerification,
+    "@/lib/supabase/live-verification-storage": {
+      createPrivateLivePhotoSignedUrl: async () => ({ data: null, error: null }),
+    },
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const getRes = await adminSafetyRoute.GET(
@@ -4624,4 +4669,344 @@ test("accept route enforces authoritative gender-matching RPC and maps trigger e
   );
   assert.equal(activeRideRes.status, 409);
   assert.match(activeRideRes.body.error.message, /already have an active ride/i);
+});
+
+test("live photo verification requires female rides, rejects forged MIME, and supports mutual approval", async () => {
+  const passengerId = "11111111-1111-4111-8111-111111111111";
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+
+  assert.equal(
+    livePhotoVerification.isFemaleRideRequiringLivePhoto({
+      ride_category: "Women Driver",
+      driver_gender_preference: "female",
+    }),
+    true
+  );
+  assert.equal(
+    livePhotoVerification.isFemaleRideRequiringLivePhoto({
+      ride_category: "Standard",
+      driver_gender_preference: "female",
+    }),
+    true
+  );
+  assert.equal(
+    livePhotoVerification.isFemaleRideRequiringLivePhoto({
+      ride_category: "Standard",
+      driver_gender_preference: "either",
+    }),
+    false
+  );
+  assert.equal(
+    livePhotoVerification.isLivePhotoRequiredForParticipants({
+      ride: { ride_category: "Standard", driver_gender_preference: "either" },
+      passengerGender: "female",
+      driverGender: "male",
+    }),
+    true
+  );
+  assert.equal(
+    livePhotoVerification.isLivePhotoRequiredForParticipants({
+      ride: { ride_category: "Standard", driver_gender_preference: "male" },
+      passengerGender: "male",
+      driverGender: "male",
+    }),
+    false
+  );
+  assert.equal(
+    livePhotoVerification.formatSafetyAlertDetails({ message: "Fraud report test" }),
+    "Fraud report test"
+  );
+
+  const ride = {
+    id: rideId,
+    passenger_id: passengerId,
+    driver_id: driverId,
+    status: "accepted",
+    ride_category: "Women Driver",
+    ride_type: "Women Driver",
+    driver_gender_preference: "female",
+  };
+  let verRow = null;
+  let actorId = passengerId;
+  const insertedNotifications = [];
+  let cancelledRide = false;
+
+  const mockSupabase = {
+    schema: () => mockSupabase,
+    from: (table) => {
+      if (table === "rides") {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: ride, error: null }),
+            }),
+          }),
+          update: (payload) => {
+            if (payload.status === "cancelled") {
+              cancelledRide = true;
+              ride.status = "cancelled";
+            }
+            return {
+              eq: () => ({
+                eq: async () => ({ error: null }),
+              }),
+            };
+          },
+        };
+      }
+      if (table === "ride_photo_verifications") {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: verRow, error: null }),
+            }),
+          }),
+          upsert: (payload) => ({
+            select: () => ({
+              single: async () => {
+                verRow = {
+                  ...(verRow ?? {
+                    passenger_photo_path: null,
+                    driver_photo_path: null,
+                    passenger_confirmed: false,
+                    driver_confirmed: false,
+                    passenger_decision: null,
+                    driver_decision: null,
+                    passenger_confirmed_at: null,
+                    driver_confirmed_at: null,
+                    mismatch_blocked: false,
+                  }),
+                  ...payload,
+                };
+                return { data: verRow, error: null };
+              },
+            }),
+          }),
+          update: (payload) => ({
+            eq: () => ({
+              eq: () => ({
+                select: () => ({
+                  maybeSingle: async () => {
+                    verRow = { ...verRow, ...payload };
+                    return { data: verRow, error: null };
+                  },
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      if (table === "notifications") {
+        return {
+          insert: async (rows) => {
+            insertedNotifications.push(...(Array.isArray(rows) ? rows : [rows]));
+            return { error: null };
+          },
+        };
+      }
+      if (table === "users") {
+        return {
+          select: () => ({
+            in: async () => ({
+              data: [
+                { id: passengerId, gender: "female" },
+                { id: driverId, gender: "female" },
+              ],
+              error: null,
+            }),
+            eq: () => ({
+              eq: async () => ({ data: [{ id: "admin-1" }], error: null }),
+            }),
+          }),
+        };
+      }
+      if (table === "safety_alerts") {
+        return {
+          insert: async () => ({ error: null }),
+        };
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+  };
+
+  const photoMocks = {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase: mockSupabase,
+        user: { id: actorId },
+        profile: {
+          id: actorId,
+          role: actorId === passengerId ? "passenger" : "driver",
+          is_active: true,
+        },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/live-photo-verification": livePhotoVerification,
+    "@/lib/supabase/server": { createServiceRoleClient: () => mockSupabase },
+    "@/lib/supabase/live-verification-storage": {
+      uploadPrivateLivePhoto: async () => ({ error: null }),
+      removePrivateLivePhoto: async () => ({ error: null }),
+      createPrivateLivePhotoSignedUrl: async (storagePath) => ({
+        data: { signedUrl: `https://signed.example/${storagePath}` },
+        error: null,
+      }),
+      describeLivePhotoStorageError: (_err, fallback) => ({
+        status: 500,
+        message: fallback,
+      }),
+    },
+  };
+
+  const photoRoute = loadTypeScript("app/api/rides/photo-verification/route.ts", photoMocks);
+  const decisionRoute = loadTypeScript(
+    "app/api/rides/photo-verification/decision/route.ts",
+    photoMocks
+  );
+
+  // Reject forged MIME bytes
+  const badFd = new FormData();
+  badFd.set("rideId", rideId);
+  badFd.set("file", new File([new Uint8Array([1, 2, 3, 4])], "fake.jpg", { type: "image/jpeg" }));
+  const badRes = await photoRoute.POST(
+    new Request("https://trustgo.example/api/rides/photo-verification", {
+      method: "POST",
+      body: badFd,
+    })
+  );
+  assert.equal(badRes.status, 400);
+
+  // Passenger uploads real JPEG header
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+  const pFd = new FormData();
+  pFd.set("rideId", rideId);
+  pFd.set("file", new File([jpeg], "p.jpg", { type: "image/jpeg" }));
+  const pRes = await photoRoute.POST(
+    new Request("https://trustgo.example/api/rides/photo-verification", {
+      method: "POST",
+      body: pFd,
+    })
+  );
+  assert.equal(pRes.status, 201);
+  assert.equal(pRes.body.data.verification.passengerPhotoUploaded, true);
+
+  // Passenger cannot approve before driver uploads
+  const earlyApprove = await decisionRoute.POST(
+    new Request("https://trustgo.example/api/rides/photo-verification/decision", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, decision: "approved" }),
+    })
+  );
+  assert.equal(earlyApprove.status, 409);
+
+  // Driver uploads real JPEG header
+  actorId = driverId;
+  const dFd = new FormData();
+  dFd.set("rideId", rideId);
+  dFd.set("file", new File([jpeg], "d.jpg", { type: "image/jpeg" }));
+  const dRes = await photoRoute.POST(
+    new Request("https://trustgo.example/api/rides/photo-verification", {
+      method: "POST",
+      body: dFd,
+    })
+  );
+  assert.equal(dRes.status, 201);
+  assert.equal(dRes.body.data.verification.driverPhotoUploaded, true);
+
+  // Driver approves passenger
+  const dApprove = await decisionRoute.POST(
+    new Request("https://trustgo.example/api/rides/photo-verification/decision", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, decision: "approved" }),
+    })
+  );
+  assert.equal(dApprove.status, 200);
+  assert.equal(dApprove.body.data.bothApproved, false);
+
+  // Passenger disapproves driver -> blocks ride, cancels it, notifies admin + driver
+  actorId = passengerId;
+  const fraudRes = await decisionRoute.POST(
+    new Request("https://trustgo.example/api/rides/photo-verification/decision", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        rideId,
+        decision: "disapproved",
+        reason: "Driver photo is not female",
+      }),
+    })
+  );
+  assert.equal(fraudRes.status, 200);
+  assert.equal(fraudRes.body.data.fraudReported, true);
+  assert.equal(fraudRes.body.data.adminsNotified, 1);
+  assert.equal(cancelledRide, true);
+  assert.equal(verRow.mismatch_blocked, true);
+  assert.equal(verRow.mismatch_target_user_id, driverId);
+  assert.ok(
+    insertedNotifications.some(
+      (n) => n.user_id === "admin-1" && n.type === "identity_fraud_report"
+    )
+  );
+});
+
+test("driver status API maps live-photo trigger block cleanly to 409", async () => {
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+  const supabase = {
+    schema: () => supabase,
+    rpc: async () => ({ data: true, error: null }),
+    from: () => ({
+      select: () => ({
+        eq: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: { id: rideId, status: "accepted" },
+              error: null,
+            }),
+          }),
+        }),
+      }),
+      update: () => ({
+        eq: () => ({
+          eq: () => ({
+            eq: () => ({
+              select: () => ({
+                maybeSingle: async () => ({
+                  data: null,
+                  error: {
+                    message:
+                      "Both participants must upload a live photo and approve each other before ride start.",
+                  },
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    }),
+  };
+
+  const statusRoute = loadTypeScript("app/api/driver/rides/status/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase, user: { id: driverId } }),
+    },
+    "@/lib/api/ride-transitions": transitions,
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/safety": safety,
+  });
+
+  const res = await statusRoute.PATCH(
+    new Request("https://trustgo.example/api/driver/rides/status", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, status: "ongoing", pin: "1234" }),
+    })
+  );
+  assert.equal(res.status, 409);
+  assert.match(res.body.error.message, /live photo and approve each other/i);
 });

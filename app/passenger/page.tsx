@@ -4,6 +4,8 @@ import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { LivePhotoVerificationCard } from "@/components/LivePhotoVerificationCard";
+import { formatSafetyAlertDetails } from "@/lib/live-photo-verification";
 import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -1599,7 +1601,7 @@ export default function PassengerPage() {
         </button>
       </aside>
 
-      <main className="min-w-0 flex-1 p-4 sm:p-6 lg:p-8">
+      <main className="min-w-0 flex-1 overflow-x-hidden p-4 sm:p-6 lg:p-8">
         <header className="mb-6 flex flex-wrap items-start justify-between gap-4">
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#078879]">
@@ -1809,6 +1811,20 @@ export default function PassengerPage() {
               </div>
             </div>
 
+            {/* Live Photo Identity Verification (renders when either participant is female) */}
+            {activeRide.status === "accepted" && activeRide.driver_id && (
+              <div className="mt-4">
+                <LivePhotoVerificationCard
+                  rideId={activeRide.id}
+                  role="passenger"
+                  onRideCancelled={() => {
+                    void loadPassengerRides();
+                    void loadNotifications();
+                  }}
+                />
+              </div>
+            )}
+
             {/* Active Ride Safety Toolkit: Ride PIN, Live Sharing, SOS, & Alerts */}
             <div className="mt-4 grid gap-4 rounded-xl border border-[#dcece5] bg-[#f7fbf9] p-4 md:grid-cols-2">
               <div className="space-y-3">
@@ -1915,7 +1931,7 @@ export default function PassengerPage() {
                         <span className="font-bold uppercase">
                           {alert.alert_type.replaceAll("_", " ")}:
                         </span>{" "}
-                        {alert.details}
+                        {formatSafetyAlertDetails(alert.details)}
                       </span>
                       <span className="shrink-0 font-mono text-[10px] text-amber-800">
                         {new Date(alert.created_at).toLocaleTimeString()}
@@ -1928,9 +1944,9 @@ export default function PassengerPage() {
           </section>
         )}
 
-        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
           {/* Left column: Booking controls */}
-          <section className="space-y-6">
+          <section className="min-w-0 space-y-6">
             {/* Pickup & Destination Card */}
             <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
               <div className="mb-4 flex items-center justify-between gap-2">
@@ -2362,7 +2378,7 @@ export default function PassengerPage() {
           </section>
 
           {/* Right column: Interactive Map + Nearby Drivers + Booking History */}
-          <section className="space-y-6">
+          <section className="min-w-0 space-y-6">
             {/* Map Card */}
             <div className="overflow-hidden rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -2538,14 +2554,14 @@ export default function PassengerPage() {
                 </span>
               </div>
 
-              <form onSubmit={handleAddTrustedContact} className="grid gap-2 sm:grid-cols-4">
+              <form onSubmit={handleAddTrustedContact} className="grid min-w-0 gap-2 sm:grid-cols-2 2xl:grid-cols-4">
                 <input
                   value={contactName}
                   onChange={(e) => setContactName(e.target.value)}
                   required
                   maxLength={120}
                   placeholder="Name"
-                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                  className="min-w-0 w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
                 />
                 <input
                   value={contactPhone}
@@ -2553,19 +2569,19 @@ export default function PassengerPage() {
                   required
                   maxLength={30}
                   placeholder="Phone (+92...)"
-                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                  className="min-w-0 w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
                 />
                 <input
                   value={contactRelation}
                   onChange={(e) => setContactRelation(e.target.value)}
                   maxLength={60}
                   placeholder="Relation (e.g. Sister)"
-                  className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
+                  className="min-w-0 w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-xs outline-none focus:border-[#078879]"
                 />
                 <button
                   type="submit"
                   disabled={savingContact}
-                  className="rounded-xl bg-[#078879] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:opacity-50"
+                  className="min-w-0 w-full rounded-xl bg-[#078879] px-3 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:opacity-50"
                 >
                   {savingContact ? "Saving..." : "+ Add Contact"}
                 </button>
@@ -2616,7 +2632,7 @@ export default function PassengerPage() {
                   {notifications.slice(0, 5).map((notif) => (
                     <div
                       key={notif.id}
-                      className={`rounded-xl border p-3 text-xs ${
+                      className={`break-words rounded-xl border p-3 text-xs ${
                         notif.is_read
                           ? "border-[#e3eee9] bg-[#fbfdfc] text-[#607a75]"
                           : "border-[#b8ddd0] bg-[#e0f2eb]/50 text-[#183b38]"
@@ -2631,7 +2647,7 @@ export default function PassengerPage() {
             )}
 
             {/* Recent Bookings History Card */}
-            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div className="min-w-0 rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
               <div className="mb-4 flex items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-bold">Your bookings</h2>

@@ -4,6 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PaginationControls } from "@/components/portal-ui";
+import { LivePhotoVerificationCard } from "@/components/LivePhotoVerificationCard";
+import {
+  isFemaleRideRequiringLivePhoto,
+  type LivePhotoVerificationState,
+} from "@/lib/live-photo-verification";
 import { readApiResponse } from "@/lib/api/client";
 import { createClient } from "@/lib/supabase/client";
 import {
@@ -120,6 +125,8 @@ export default function DriverDashboardPage() {
   const [loading, setLoading] = useState(true);
   const [busyRideId, setBusyRideId] = useState<string | null>(null);
   const [ridePinInput, setRidePinInput] = useState("");
+  const [livePhotoState, setLivePhotoState] =
+    useState<LivePhotoVerificationState | null>(null);
   const [historyPage, setHistoryPage] = useState(1);
   const [monitorEvaluation, setMonitorEvaluation] = useState<{
     rideId: string;
@@ -273,6 +280,9 @@ export default function DriverDashboardPage() {
         if (lat !== null && lng !== null) {
           setGpsStatus(`GPS synced (${lat.toFixed(4)}, ${lng.toFixed(4)})`);
         }
+        if (online && available && !activeAssignedRideRef.current) {
+          void loadDriverRides();
+        }
         return true;
       } catch (locationError) {
         const messageText = locationError instanceof Error
@@ -282,7 +292,7 @@ export default function DriverDashboardPage() {
         return false;
       }
     },
-    []
+    [loadDriverRides]
   );
 
   // Initialize authenticated driver profile, vehicle, and location
@@ -884,11 +894,34 @@ export default function DriverDashboardPage() {
     }
   }
 
+  const activeRideLivePhotoLoaded =
+    livePhotoState?.rideId === activeAssignedRide?.id;
+  const activeRideNeedsLivePhoto =
+    activeAssignedRide?.status === "accepted" &&
+    (activeRideLivePhotoLoaded
+      ? Boolean(livePhotoState?.requiredForRide)
+      : isFemaleRideRequiringLivePhoto(activeAssignedRide) ||
+        profile?.gender?.trim().toLowerCase() === "female");
+  const activeRideLivePhotoApproved =
+    !activeRideNeedsLivePhoto ||
+    Boolean(
+      activeRideLivePhotoLoaded &&
+        livePhotoState?.passengerConfirmed &&
+        livePhotoState?.driverConfirmed &&
+        !livePhotoState?.mismatchBlocked
+    );
+
   async function handleUpdateRideStatus(
     rideId: string,
     nextStatus: "ongoing" | "completed" | "cancelled"
   ) {
     if (!userId) return;
+    if (nextStatus === "ongoing" && !activeRideLivePhotoApproved) {
+      setError(
+        "Complete live photo verification and wait for both approvals before starting this female ride."
+      );
+      return;
+    }
     if (nextStatus === "ongoing" && !/^[0-9]{4}$/.test(ridePinInput.trim())) {
       setError("Enter the passenger's 4-digit Ride PIN before starting the ride.");
       return;
@@ -1329,21 +1362,27 @@ export default function DriverDashboardPage() {
                         inputMode="numeric"
                         maxLength={4}
                         value={ridePinInput}
+                        disabled={!activeRideLivePhotoApproved}
                         onChange={(e) =>
                           setRidePinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
                         }
                         placeholder="4-digit Ride PIN"
-                        className="w-36 rounded-lg border border-[#d7e6df] px-3 py-1.5 font-mono text-sm font-bold tracking-widest outline-none focus:border-[#078879]"
+                        className="w-36 rounded-lg border border-[#d7e6df] px-3 py-1.5 font-mono text-sm font-bold tracking-widest outline-none focus:border-[#078879] disabled:bg-gray-100"
                       />
                       <button
                         type="button"
                         onClick={() =>
                           handleUpdateRideStatus(activeAssignedRide.id, "ongoing")
                         }
-                        disabled={busyRideId === activeAssignedRide.id}
+                        disabled={
+                          busyRideId === activeAssignedRide.id ||
+                          !activeRideLivePhotoApproved
+                        }
                         className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62] disabled:opacity-50"
                       >
-                        Verify PIN & Start Ride
+                        {!activeRideLivePhotoApproved
+                          ? "Verify Live Photos First"
+                          : "Verify PIN & Start Ride"}
                       </button>
                     </div>
                   )}
@@ -1433,6 +1472,19 @@ export default function DriverDashboardPage() {
                 </div>
               </div>
             </div>
+            {activeAssignedRide.status === "accepted" && (
+              <div className="mt-4">
+                <LivePhotoVerificationCard
+                  rideId={activeAssignedRide.id}
+                  role="driver"
+                  onStatusChange={setLivePhotoState}
+                  onRideCancelled={() => {
+                    void loadDriverRides();
+                    void loadNotifications();
+                  }}
+                />
+              </div>
+            )}
           </section>
         )}
 

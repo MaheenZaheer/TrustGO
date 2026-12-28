@@ -6,6 +6,9 @@ import {
   apiPrivateSuccess,
 } from "@/lib/api/response";
 import { isRecord, requireUuid } from "@/lib/api/validation";
+import { formatSafetyAlertDetails } from "@/lib/live-photo-verification";
+import { createPrivateLivePhotoSignedUrl } from "@/lib/supabase/live-verification-storage";
+import { createServiceRoleClient } from "@/lib/supabase/server";
 
 const INCIDENT_STATUSES = ["active", "acknowledged", "resolved"] as const;
 
@@ -63,11 +66,123 @@ export async function GET(request: Request) {
       ride_id: string;
       alert_type: string;
       severity: string;
-      details: string;
+      details: unknown;
       acknowledged_by: string | null;
       acknowledged_at: string | null;
       created_at: string;
     }>;
+
+    // Load live-photo identity fraud reports (mismatch_blocked = true).
+    let fraudReports: Array<{
+      ride_id: string;
+      mismatch_reported_by: string | null;
+      mismatch_reported_role: "passenger" | "driver" | null;
+      mismatch_target_user_id: string | null;
+      mismatch_reason: string | null;
+      mismatch_reported_at: string | null;
+      admin_resolved_at: string | null;
+      reporterName: string;
+      targetName: string;
+      targetEmail: string;
+      targetPhone: string;
+      targetRole: string;
+      targetIsActive: boolean | null;
+      passengerPhotoUrl: string | null;
+      driverPhotoUrl: string | null;
+    }> = [];
+
+    try {
+      const serviceClient = createServiceRoleClient();
+      const { data: mismatchRows, error: mismatchError } = await serviceClient
+        .schema("public")
+        .from("ride_photo_verifications")
+        .select(
+          "ride_id, passenger_photo_path, driver_photo_path, mismatch_reported_by, mismatch_reported_role, mismatch_target_user_id, mismatch_reason, mismatch_reported_at, admin_resolved_at"
+        )
+        .eq("mismatch_blocked", true)
+        .order("mismatch_reported_at", { ascending: false })
+        .limit(100);
+
+      if (!mismatchError && mismatchRows && mismatchRows.length > 0) {
+        const fraudUserIds = [
+          ...new Set(
+            mismatchRows.flatMap((row) =>
+              [row.mismatch_reported_by, row.mismatch_target_user_id].filter(
+                (id): id is string => typeof id === "string"
+              )
+            )
+          ),
+        ];
+
+        const fraudUserMap = new Map<
+          string,
+          {
+            full_name: string | null;
+            email: string | null;
+            phone: string | null;
+            role: string | null;
+            is_active: boolean | null;
+          }
+        >();
+        if (fraudUserIds.length > 0) {
+          const { data: fraudUsers } = await db
+            .from("users")
+            .select("id, full_name, email, phone, role, is_active")
+            .in("id", fraudUserIds);
+          for (const u of fraudUsers ?? []) {
+            fraudUserMap.set(u.id, u);
+          }
+        }
+
+        fraudReports = await Promise.all(
+          mismatchRows.map(async (row) => {
+            const reporter = row.mismatch_reported_by
+              ? fraudUserMap.get(row.mismatch_reported_by)
+              : undefined;
+            const target = row.mismatch_target_user_id
+              ? fraudUserMap.get(row.mismatch_target_user_id)
+              : undefined;
+            const [pSigned, dSigned] = await Promise.all([
+              row.passenger_photo_path
+                ? createPrivateLivePhotoSignedUrl(row.passenger_photo_path).catch(
+                    () => null
+                  )
+                : Promise.resolve(null),
+              row.driver_photo_path
+                ? createPrivateLivePhotoSignedUrl(row.driver_photo_path).catch(
+                    () => null
+                  )
+                : Promise.resolve(null),
+            ]);
+            return {
+              ride_id: row.ride_id,
+              mismatch_reported_by: row.mismatch_reported_by ?? null,
+              mismatch_reported_role: row.mismatch_reported_role ?? null,
+              mismatch_target_user_id: row.mismatch_target_user_id ?? null,
+              mismatch_reason: row.mismatch_reason ?? null,
+              mismatch_reported_at: row.mismatch_reported_at ?? null,
+              admin_resolved_at: row.admin_resolved_at ?? null,
+              reporterName: reporter?.full_name ?? "Unknown",
+              targetName: target?.full_name ?? "Unknown",
+              targetEmail: target?.email ?? "",
+              targetPhone: target?.phone ?? "",
+              targetRole:
+                target?.role ??
+                (row.mismatch_reported_role === "passenger"
+                  ? "driver"
+                  : "passenger"),
+              targetIsActive: target?.is_active ?? null,
+              passengerPhotoUrl:
+                pSigned && !pSigned.error ? pSigned.data?.signedUrl ?? null : null,
+              driverPhotoUrl:
+                dSigned && !dSigned.error ? dSigned.data?.signedUrl ?? null : null,
+            };
+          })
+        );
+      }
+    } catch (fraudLoadError) {
+      console.error("[GET /api/admin/safety] fraudReports load skipped:", fraudLoadError);
+    }
 
     const alertRideIds = [
       ...new Set(
@@ -152,10 +267,12 @@ export async function GET(request: Request) {
       })),
       alerts: alerts.map((item) => ({
         ...item,
+        details: formatSafetyAlertDetails(item.details),
         acknowledged: item.acknowledged_at !== null,
         latitude: locationByRide.get(item.ride_id)?.latitude ?? null,
         longitude: locationByRide.get(item.ride_id)?.longitude ?? null,
       })),
+      fraudReports,
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/admin/safety");

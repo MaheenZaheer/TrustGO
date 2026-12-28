@@ -16,6 +16,7 @@ type Overview = {
   rejectedDriverApplications: number;
   activeSosIncidents?: number;
   unacknowledgedAlerts?: number;
+  openFraudReports?: number;
 };
 
 export default function AdminDashboard() {
@@ -70,6 +71,7 @@ export default function AdminDashboard() {
         ["Pending applications", overview.pendingDriverApplications],
         ["Rejected applications", overview.rejectedDriverApplications],
         ["Active SOS incidents", overview.activeSosIncidents ?? 0],
+        ["Open fraud reports", overview.openFraudReports ?? 0],
         ["Unacknowledged alerts", overview.unacknowledgedAlerts ?? 0],
       ]
     : [];
@@ -86,7 +88,7 @@ export default function AdminDashboard() {
             href="/admin/safety"
             className="tg-button-secondary border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100"
           >
-            Safety & SOS ({overview?.activeSosIncidents ?? 0})
+            Safety & Fraud ({(overview?.activeSosIncidents ?? 0) + (overview?.openFraudReports ?? 0)})
           </Link>
           <Link
             href="/admin/drivers"
@@ -119,7 +121,10 @@ export default function AdminDashboard() {
                 label={String(label)}
                 value={value}
                 tone={
-                  (String(label).includes("SOS") || String(label).includes("Unacknowledged")) && Number(value) > 0
+                  (String(label).includes("SOS") ||
+                    String(label).includes("fraud") ||
+                    String(label).includes("Unacknowledged")) &&
+                  Number(value) > 0
                     ? "danger"
                     : String(label).includes("Pending") && Number(value) > 0
                       ? "warning"

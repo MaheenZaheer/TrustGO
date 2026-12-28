@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeading, PaginationControls } from "@/components/portal-ui";
 import { readApiResponse } from "@/lib/api/client";
@@ -31,11 +32,30 @@ type SafetyAlert = {
   created_at: string;
 };
 
+type FraudReport = {
+  ride_id: string;
+  mismatch_reported_by: string | null;
+  mismatch_reported_role: "passenger" | "driver" | null;
+  mismatch_target_user_id: string | null;
+  mismatch_reason: string | null;
+  mismatch_reported_at: string | null;
+  admin_resolved_at: string | null;
+  reporterName: string;
+  targetName: string;
+  targetEmail: string;
+  targetPhone: string;
+  targetRole: string;
+  targetIsActive: boolean | null;
+  passengerPhotoUrl: string | null;
+  driverPhotoUrl: string | null;
+};
+
 const ALERT_TYPE_LABELS: Record<string, string> = {
   ride_sos: "Ride SOS",
   ride_pin_failed: "Ride PIN failed",
   route_deviation: "Route deviation",
   unexpected_stop: "Unexpected stop",
+  identity_fraud_report: "Identity fraud report",
 };
 
 function alertTypeLabel(alertType: string) {
@@ -48,6 +68,8 @@ export default function AdminSafetyPage() {
   const supabase = useMemo(() => createClient(), []);
   const [incidents, setIncidents] = useState<SosIncident[]>([]);
   const [alerts, setAlerts] = useState<SafetyAlert[]>([]);
+  const [fraudReports, setFraudReports] = useState<FraudReport[]>([]);
+  const [fraudNotes, setFraudNotes] = useState<Record<string, string>>({});
   const [statusFilter, setStatusFilter] = useState("all");
   const [alertFilter, setAlertFilter] = useState<"all" | "open" | "acknowledged">("all");
   const [alertsPage, setAlertsPage] = useState(1);
@@ -68,9 +90,11 @@ export default function AdminSafetyPage() {
       const data = await readApiResponse<{
         incidents: SosIncident[];
         alerts: SafetyAlert[];
+        fraudReports?: FraudReport[];
       }>(response);
       setIncidents(data.incidents);
       setAlerts(data.alerts);
+      setFraudReports(data.fraudReports ?? []);
     } catch (loadError) {
       setError(
         loadError instanceof Error
@@ -102,6 +126,13 @@ export default function AdminSafetyPage() {
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "safety_alerts" },
+        () => {
+          void loadSafety();
+        }
+      )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "ride_photo_verifications" },
         () => {
           void loadSafety();
         }
@@ -160,6 +191,59 @@ export default function AdminSafetyPage() {
     }
   }
 
+  async function deactivateReportedUser(report: FraudReport) {
+    if (!report.mismatch_target_user_id) return;
+    setBusyId(`deactivate-${report.ride_id}`);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/users/status", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          userId: report.mismatch_target_user_id,
+          isActive: false,
+        }),
+      });
+      await readApiResponse<{ user: unknown }>(response);
+      setMessage(
+        `${report.targetRole} account (${report.targetName}) deactivated.`
+      );
+      await loadSafety();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not deactivate account."
+      );
+    } finally {
+      setBusyId("");
+    }
+  }
+
+  async function resolveFraudReport(rideId: string) {
+    setBusyId(`resolve-fraud-${rideId}`);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/admin/safety/fraud-resolution", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          rideId,
+          resolutionNotes: fraudNotes[rideId] ?? "",
+        }),
+      });
+      await readApiResponse<{ report: unknown }>(response);
+      setMessage("Identity fraud report marked resolved.");
+      await loadSafety();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not resolve fraud report."
+      );
+    } finally {
+      setBusyId("");
+    }
+  }
+
   const filteredAlerts = useMemo(() => {
     if (alertFilter === "open") {
       return alerts.filter((alert) => !alert.acknowledged);
@@ -208,6 +292,159 @@ export default function AdminSafetyPage() {
           {message}
         </p>
       )}
+
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-lg font-bold text-[#183b38]">
+            Identity Fraud Reports — Live Photo Disapprovals ({fraudReports.length})
+          </h2>
+          <p className="text-xs text-[#607a75]">
+            Triggered when a passenger or driver disapproves the other person&apos;s live verification photo. Review the private photos and deactivate fraudulent accounts.
+          </p>
+        </div>
+
+        {loading ? (
+          <p className="tg-card p-6 text-sm text-[#607a75]">
+            Loading fraud reports...
+          </p>
+        ) : fraudReports.length === 0 ? (
+          <p className="tg-card p-6 text-sm text-[#607a75]">
+            No live photo fraud reports recorded.
+          </p>
+        ) : (
+          fraudReports.map((report) => (
+            <article
+              key={report.ride_id}
+              className={`rounded-2xl border bg-white p-5 shadow-sm ${
+                report.admin_resolved_at ? "border-[#dcece5]" : "border-red-300"
+              }`}
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <span
+                    className={`rounded-full px-3 py-1 text-xs font-bold uppercase ${
+                      report.admin_resolved_at
+                        ? "bg-emerald-50 text-emerald-700"
+                        : "bg-red-100 text-red-700"
+                    }`}
+                  >
+                    {report.admin_resolved_at ? "Resolved" : "Open Fraud Report"}
+                  </span>
+                  <h3 className="mt-2 font-bold text-[#183b38]">
+                    Reported {report.targetRole}: {report.targetName}
+                    {report.targetIsActive === false && (
+                      <span className="ml-2 rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold text-gray-600">
+                        Account Deactivated
+                      </span>
+                    )}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#52716c]">
+                    {report.targetEmail || "No email"}
+                    {report.targetPhone ? ` · ${report.targetPhone}` : ""}
+                  </p>
+                  <p className="mt-1 text-xs text-[#607a75]">
+                    Reported by {report.reporterName} ({report.mismatch_reported_role ?? "participant"}) ·{" "}
+                    <span className="font-mono">Ride {report.ride_id}</span>
+                    {report.mismatch_reported_at
+                      ? ` · ${new Date(report.mismatch_reported_at).toLocaleString()}`
+                      : ""}
+                  </p>
+                  {report.mismatch_reason && (
+                    <p className="mt-2 rounded-lg bg-red-50 p-2.5 text-xs text-red-800">
+                      {report.mismatch_reason}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-2 sm:items-end">
+                  {!report.admin_resolved_at && (
+                    <input
+                      value={fraudNotes[report.ride_id] ?? ""}
+                      onChange={(e) =>
+                        setFraudNotes((prev) => ({
+                          ...prev,
+                          [report.ride_id]: e.target.value,
+                        }))
+                      }
+                      placeholder="Resolution notes (optional)"
+                      className="rounded-lg border border-[#d7e6df] px-3 py-1.5 text-xs"
+                    />
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    {report.mismatch_target_user_id && report.targetIsActive !== false && (
+                      <button
+                        type="button"
+                        disabled={busyId === `deactivate-${report.ride_id}`}
+                        onClick={() => void deactivateReportedUser(report)}
+                        className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                      >
+                        {busyId === `deactivate-${report.ride_id}`
+                          ? "Deactivating..."
+                          : `Deactivate ${report.targetRole}`}
+                      </button>
+                    )}
+                    {!report.admin_resolved_at && (
+                      <button
+                        type="button"
+                        disabled={busyId === `resolve-fraud-${report.ride_id}`}
+                        onClick={() => void resolveFraudReport(report.ride_id)}
+                        className="rounded-lg bg-[#078879] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#066e62] disabled:opacity-50"
+                      >
+                        {busyId === `resolve-fraud-${report.ride_id}`
+                          ? "Saving..."
+                          : "Mark Resolved"}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {(report.passengerPhotoUrl || report.driverPhotoUrl) && (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-3">
+                    <p className="text-[11px] font-bold uppercase text-[#607a75]">
+                      Passenger Live Photo
+                    </p>
+                    {report.passengerPhotoUrl ? (
+                      <div className="relative h-44 w-full overflow-hidden rounded-lg border border-[#dcece5] bg-white">
+                        <Image
+                          src={report.passengerPhotoUrl}
+                          alt="Passenger live photo for fraud review"
+                          fill
+                          unoptimized
+                          referrerPolicy="no-referrer"
+                          className="object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#607a75]">No passenger photo uploaded.</p>
+                    )}
+                  </div>
+                  <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-3">
+                    <p className="text-[11px] font-bold uppercase text-[#607a75]">
+                      Driver Live Photo
+                    </p>
+                    {report.driverPhotoUrl ? (
+                      <div className="relative h-44 w-full overflow-hidden rounded-lg border border-[#dcece5] bg-white">
+                        <Image
+                          src={report.driverPhotoUrl}
+                          alt="Driver live photo for fraud review"
+                          fill
+                          unoptimized
+                          referrerPolicy="no-referrer"
+                          className="object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <p className="text-xs text-[#607a75]">No driver photo uploaded.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+            </article>
+          ))
+        )}
+      </section>
 
       <section className="space-y-4">
         <h2 className="text-lg font-bold text-[#183b38]">SOS Incidents</h2>
