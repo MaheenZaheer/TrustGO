@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "TrustGO Driver",
+    "slug": "trustgo-driver",
+    "scheme": "trustgo-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.trustgo.driver" },
+    "android": {
+      "package": "com.trustgo.driver",
+      "config": { "googleMaps": { "apiKey": "${GOOGLE_MAPS_API_KEY}" } }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-image-picker",
+      ["expo-location", { "locationWhenInUsePermission": "TrustGO uses your location while you are online to share your position with your assigned passengers." }],
+      ["expo-maps", { "requestLocationPermission": true, "locationPermission": "TrustGO uses your location to display pickup and journey information." }]
+    ],
+    "experiments": { "typedRoutes": true }
+  }
+}

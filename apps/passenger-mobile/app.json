@@ -1,0 +1,23 @@
+{
+  "expo": {
+    "name": "TrustGO Passenger",
+    "slug": "trustgo-passenger",
+    "scheme": "trustgo-passenger",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "ios": { "supportsTablet": true, "bundleIdentifier": "com.trustgo.passenger" },
+    "android": {
+      "package": "com.trustgo.passenger",
+      "config": { "googleMaps": { "apiKey": "${GOOGLE_MAPS_API_KEY}" } }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      ["expo-location", { "locationWhenInUsePermission": "TrustGO uses your location to select pickup points and follow your journey." }],
+      ["expo-maps", { "requestLocationPermission": true, "locationPermission": "TrustGO uses your location to show your pickup point and journey." }]
+    ],
+    "experiments": { "typedRoutes": true }
+  }
+}
