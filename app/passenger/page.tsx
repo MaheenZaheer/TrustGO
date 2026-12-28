@@ -908,8 +908,45 @@ export default function PassengerPage() {
 
     async function loadActiveSafety(includePin = true) {
       try {
+        const pinStorageKey = `trustgo-ride-pin-${activeRideId}`;
+        let cachedPin: { pinCode: string; verifiedAt: string | null } | null = null;
+        if (includePin && typeof window !== "undefined") {
+          try {
+            const raw = window.sessionStorage.getItem(pinStorageKey);
+            if (raw) {
+              const parsed = JSON.parse(raw) as {
+                pinCode?: unknown;
+                verifiedAt?: unknown;
+              };
+              if (
+                typeof parsed.pinCode === "string" &&
+                /^[0-9]{4}$/.test(parsed.pinCode)
+              ) {
+                cachedPin = {
+                  pinCode: parsed.pinCode,
+                  verifiedAt:
+                    typeof parsed.verifiedAt === "string"
+                      ? parsed.verifiedAt
+                      : null,
+                };
+              }
+            }
+          } catch {
+            cachedPin = null;
+          }
+        }
+
+        if (cachedPin && !cancelled) {
+          setRidePin(cachedPin);
+        }
+
+        const shouldFetchPin =
+          includePin &&
+          !cachedPin &&
+          (activeRide?.status === "pending" || activeRide?.status === "accepted");
+
         const [pinRes, alertsRes] = await Promise.all([
-          includePin
+          shouldFetchPin
             ? fetch(`/api/rides/pin?rideId=${encodeURIComponent(activeRideId)}`, {
                 cache: "no-store",
               })
@@ -928,6 +965,13 @@ export default function PassengerPage() {
             pinCode: string;
             verifiedAt: string | null;
           }>(pinRes);
+          if (typeof window !== "undefined") {
+            try {
+              window.sessionStorage.setItem(pinStorageKey, JSON.stringify(pinData));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }
           if (!cancelled) setRidePin(pinData);
         }
         if (alertsRes.ok) {
@@ -973,7 +1017,7 @@ export default function PassengerPage() {
       cancelled = true;
       void supabase.removeChannel(alertChannel);
     };
-  }, [supabase, activeRide?.id]);
+  }, [supabase, activeRide?.id, activeRide?.status]);
 
   // Search pickup or destination via OpenStreetMap Nominatim
   async function searchLocation(kind: "pickup" | "destination") {
@@ -1309,6 +1353,40 @@ export default function PassengerPage() {
       );
     } finally {
       setSavingGender(false);
+    }
+  }
+
+  async function handleRegenerateRidePin() {
+    if (!activeRide) return;
+    setError("");
+    try {
+      const response = await fetch("/api/rides/pin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: activeRide.id }),
+      });
+      const pinData = await readApiResponse<{
+        pinCode: string;
+        verifiedAt: string | null;
+      }>(response);
+      if (typeof window !== "undefined") {
+        try {
+          window.sessionStorage.setItem(
+            `trustgo-ride-pin-${activeRide.id}`,
+            JSON.stringify(pinData)
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      setRidePin(pinData);
+      setMessage("A new 4-digit Ride PIN has been generated.");
+    } catch (pinError) {
+      setError(
+        pinError instanceof Error
+          ? pinError.message
+          : "Ride PIN could not be regenerated."
+      );
     }
   }
 
@@ -1841,10 +1919,21 @@ export default function PassengerPage() {
                     <span className="font-mono text-2xl font-extrabold tracking-widest text-[#183b38]">
                       {ridePin ? ridePin.pinCode : "••••"}
                     </span>
-                    {ridePin?.verifiedAt && (
+                    {ridePin?.verifiedAt ? (
                       <p className="text-[11px] font-semibold text-emerald-700">
                         Verified
                       </p>
+                    ) : (
+                      (activeRide.status === "pending" ||
+                        activeRide.status === "accepted") && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRegenerateRidePin()}
+                          className="mt-0.5 block text-[11px] font-semibold text-[#078879] underline"
+                        >
+                          Regenerate PIN
+                        </button>
+                      )
                     )}
                   </div>
                 </div>
