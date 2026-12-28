@@ -115,7 +115,7 @@ export async function POST(request: NextRequest) {
     enforceRateLimit({
       key: "rides:book",
       identifier: user.id,
-      maxRequests: 10,
+      maxRequests: 20,
       windowMs: 60_000,
     });
 
