@@ -282,6 +282,15 @@ export async function POST(request: NextRequest) {
         p_payment_method: paymentMethod,
       });
 
+    if (bookingError?.code === "23505") {
+      throw new ApiError(
+        "BOOKING_CONFLICT",
+        "You already have an active booking. Finish or cancel it before requesting another ride.",
+        409,
+        bookingError
+      );
+    }
+
     if (bookingError || !booking) {
       throw new ApiError(
         "BOOKING_FAILED",
