@@ -28,7 +28,12 @@ function SharedJourneyContent() {
   const [error, setError] = useState("");
 
   const loadJourney = useCallback(async () => {
-    if (!token) return;
+    if (!token) {
+      setJourney(null);
+      setError("This shared journey was not found or has expired.");
+      setLoading(false);
+      return;
+    }
     try {
       const response = await fetch(`/api/share/${encodeURIComponent(token)}`, {
         cache: "no-store",
