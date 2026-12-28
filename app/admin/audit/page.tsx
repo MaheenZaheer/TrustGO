@@ -76,7 +76,7 @@ export default function AdminAuditPage() {
       )}
 
       <section aria-label="Audit log filter" className="tg-card p-4">
-        <label className="block text-sm font-semibold text-[#315b55]">
+        <label className="block text-sm font-semibold text-[#1B554B]">
           Filter by admin, action, or target ID
           <input
             type="search"
@@ -87,7 +87,7 @@ export default function AdminAuditPage() {
             }}
             maxLength={100}
             placeholder="e.g. driver_decision, approve, ride..."
-            className="mt-1 block w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm font-normal outline-none focus:border-[#078879]"
+            className="mt-1 block w-full rounded-xl border border-[#D7E3E5] px-3 py-2 text-sm font-normal outline-none focus:border-[#1B554B]"
           />
         </label>
       </section>
@@ -96,7 +96,7 @@ export default function AdminAuditPage() {
         <div className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead>
-              <tr className="border-b border-[#e3eee9] bg-[#f7fbf9] text-xs uppercase text-[#607a75]">
+              <tr className="border-b border-[#E2EAEC] bg-[#F7FAF9] text-xs uppercase text-[#52645F]">
                 <th className="px-5 py-3.5 font-semibold">Time</th>
                 <th className="px-5 py-3.5 font-semibold">Admin</th>
                 <th className="px-5 py-3.5 font-semibold">Action</th>
@@ -107,32 +107,32 @@ export default function AdminAuditPage() {
             <tbody className="divide-y divide-[#eef5f2]">
               {loading ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-[#607a75]">
+                  <td colSpan={5} className="px-5 py-8 text-center text-[#52645F]">
                     Loading audit logs...
                   </td>
                 </tr>
               ) : filteredLogs.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-5 py-8 text-center text-[#607a75]">
+                  <td colSpan={5} className="px-5 py-8 text-center text-[#52645F]">
                     No matching administrative actions recorded.
                   </td>
                 </tr>
               ) : (
                 visibleLogs.map((log) => (
                   <tr key={log.id}>
-                    <td className="px-5 py-3.5 text-xs text-[#607a75]">
+                    <td className="px-5 py-3.5 text-xs text-[#52645F]">
                       {new Date(log.created_at).toLocaleString()}
                     </td>
-                    <td className="px-5 py-3.5 font-semibold text-[#183b38]">
+                    <td className="px-5 py-3.5 font-semibold text-[#010202]">
                       {log.adminName}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#078879]">
+                    <td className="px-5 py-3.5 font-mono text-xs text-[#1B554B]">
                       {log.action}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#52716c]">
+                    <td className="px-5 py-3.5 font-mono text-xs text-[#52645F]">
                       {log.target_type}: {log.target_id}
                     </td>
-                    <td className="px-5 py-3.5 text-xs text-[#607a75]">
+                    <td className="px-5 py-3.5 text-xs text-[#52645F]">
                       {Object.keys(log.details ?? {}).length > 0
                         ? JSON.stringify(log.details)
                         : "—"}

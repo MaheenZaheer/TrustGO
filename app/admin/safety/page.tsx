@@ -266,12 +266,12 @@ export default function AdminSafetyPage() {
         title="Safety & SOS Incidents"
         description="Monitor active SOS emergencies, route deviations, and unexpected stops."
         action={
-          <label className="text-xs font-semibold text-[#315b55]">
+          <label className="text-xs font-semibold text-[#1B554B]">
             <span className="sr-only">Filter SOS status</span>
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="rounded-xl border border-[#d7e6df] bg-white px-3 py-2 text-sm font-medium text-[#183b38]"
+              className="rounded-xl border border-[#D7E3E5] bg-white px-3 py-2 text-sm font-medium text-[#010202]"
             >
               <option value="all">All SOS statuses</option>
               <option value="active">Active</option>
@@ -288,7 +288,7 @@ export default function AdminSafetyPage() {
         </p>
       )}
       {message && (
-        <p role="status" className="rounded-xl bg-[#e0f2eb] p-4 text-sm text-[#066e62]">
+        <p role="status" className="rounded-xl bg-[#E7F7F2] p-4 text-sm text-[#123F37]">
           {message}
         </p>
       )}
@@ -447,13 +447,13 @@ export default function AdminSafetyPage() {
       </section>
 
       <section className="space-y-4">
-        <h2 className="text-lg font-bold text-[#183b38]">SOS Incidents</h2>
+        <h2 className="text-lg font-bold text-[#010202]">SOS Incidents</h2>
         {loading ? (
-          <p className="rounded-2xl border border-[#dcece5] bg-white p-6 text-sm text-[#607a75]">
+          <p className="rounded-2xl border border-[#E2EAEC] bg-white p-6 text-sm text-[#52645F]">
             Loading safety incidents...
           </p>
         ) : incidents.length === 0 ? (
-          <p className="rounded-2xl border border-[#dcece5] bg-white p-6 text-sm text-[#607a75]">
+          <p className="rounded-2xl border border-[#E2EAEC] bg-white p-6 text-sm text-[#52645F]">
             No SOS incidents found for this filter.
           </p>
         ) : (
@@ -463,7 +463,7 @@ export default function AdminSafetyPage() {
               className={`rounded-2xl border bg-white p-5 shadow-sm ${
                 incident.status === "active"
                   ? "border-red-300"
-                  : "border-[#dcece5]"
+                  : "border-[#E2EAEC]"
               }`}
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -479,20 +479,20 @@ export default function AdminSafetyPage() {
                   >
                     {incident.status}
                   </span>
-                  <h3 className="mt-2 font-bold text-[#183b38]">
+                  <h3 className="mt-2 font-bold text-[#010202]">
                     {incident.triggeredByName} ({incident.trigger_role})
                     {incident.triggeredByPhone ? ` · ${incident.triggeredByPhone}` : ""}
                   </h3>
-                  <p className="mt-1 font-mono text-xs text-[#718c85]">
+                  <p className="mt-1 font-mono text-xs text-[#687A75]">
                     Ride: {incident.ride_id}
                   </p>
-                  <p className="mt-1 text-xs text-[#52716c]">
+                  <p className="mt-1 text-xs text-[#52645F]">
                     Coordinates: {incident.latitude.toFixed(5)},{" "}
                     {incident.longitude.toFixed(5)} ·{" "}
                     {new Date(incident.created_at).toLocaleString()}
                   </p>
                   {incident.notes && (
-                    <p className="mt-2 rounded-lg bg-[#f7fbf9] p-2.5 text-sm text-[#183b38]">
+                    <p className="mt-2 rounded-lg bg-[#F7FAF9] p-2.5 text-sm text-[#010202]">
                       {incident.notes}
                     </p>
                   )}
@@ -509,7 +509,7 @@ export default function AdminSafetyPage() {
                         }))
                       }
                       placeholder="Resolution notes (optional)"
-                      className="rounded-lg border border-[#d7e6df] px-3 py-1.5 text-xs"
+                      className="rounded-lg border border-[#D7E3E5] px-3 py-1.5 text-xs"
                     />
                     <div className="flex gap-2">
                       {incident.status === "active" && (
@@ -528,7 +528,7 @@ export default function AdminSafetyPage() {
                         type="button"
                         disabled={busyId === incident.id}
                         onClick={() => void updateIncident(incident.id, "resolved")}
-                        className="rounded-lg bg-[#078879] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
+                        className="rounded-lg bg-[#1B554B] px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
                       >
                         Resolve
                       </button>
@@ -544,14 +544,14 @@ export default function AdminSafetyPage() {
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-[#183b38]">
+            <h2 className="text-lg font-bold text-[#010202]">
               Route Deviation & Stop Alerts ({filteredAlerts.length})
             </h2>
-            <p className="text-xs text-[#607a75]">
+            <p className="text-xs text-[#52645F]">
               Automated monitoring alerts raised during ongoing journeys.
             </p>
           </div>
-          <label className="text-xs font-semibold text-[#315b55]">
+          <label className="text-xs font-semibold text-[#1B554B]">
             <span className="sr-only">Filter safety alerts</span>
             <select
               value={alertFilter}
@@ -559,7 +559,7 @@ export default function AdminSafetyPage() {
                 setAlertsPage(1);
                 setAlertFilter(event.target.value as "all" | "open" | "acknowledged");
               }}
-              className="rounded-xl border border-[#d7e6df] bg-white px-3 py-2 text-xs font-semibold text-[#183b38]"
+              className="rounded-xl border border-[#D7E3E5] bg-white px-3 py-2 text-xs font-semibold text-[#010202]"
             >
               <option value="all">All alerts</option>
               <option value="open">Open only</option>
@@ -568,11 +568,11 @@ export default function AdminSafetyPage() {
           </label>
         </div>
         {loading ? (
-          <p className="tg-card p-6 text-sm text-[#607a75]">
+          <p className="tg-card p-6 text-sm text-[#52645F]">
             Loading route and stop alerts...
           </p>
         ) : filteredAlerts.length === 0 ? (
-          <p className="tg-card p-6 text-sm text-[#607a75]">
+          <p className="tg-card p-6 text-sm text-[#52645F]">
             No route deviation or unexpected stop alerts found for this filter.
           </p>
         ) : (
@@ -584,14 +584,14 @@ export default function AdminSafetyPage() {
                   className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm sm:px-5"
                 >
                   <div className="min-w-0">
-                    <span className="font-bold uppercase text-[#078879]">
+                    <span className="font-bold uppercase text-[#1B554B]">
                       {alertTypeLabel(alert.alert_type)}
                     </span>{" "}
-                    <span className="font-mono text-xs text-[#718c85]">
+                    <span className="font-mono text-xs text-[#687A75]">
                       · Ride {alert.ride_id} ·{" "}
                       {new Date(alert.created_at).toLocaleString()}
                     </span>
-                    <p className="mt-1 text-xs text-[#52716c]">{alert.details}</p>
+                    <p className="mt-1 text-xs text-[#52645F]">{alert.details}</p>
                   </div>
                   {alert.acknowledged ? (
                     <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
@@ -602,7 +602,7 @@ export default function AdminSafetyPage() {
                       type="button"
                       disabled={busyId === alert.id}
                       onClick={() => void acknowledgeAlert(alert.id)}
-                      className="rounded-lg border border-[#078879] px-3 py-1.5 text-xs font-semibold text-[#078879] hover:bg-[#e0f2eb] disabled:opacity-50"
+                      className="rounded-lg border border-[#1B554B] px-3 py-1.5 text-xs font-semibold text-[#1B554B] hover:bg-[#E7F7F2] disabled:opacity-50"
                     >
                       {busyId === alert.id ? "Saving..." : "Acknowledge"}
                     </button>

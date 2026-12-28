@@ -59,19 +59,19 @@ function SharedJourneyContent() {
   }, [loadJourney]);
 
   return (
-    <main className="min-h-screen bg-[#f7fbf9] px-4 py-10 text-[#183b38]">
+    <main className="min-h-screen bg-[#F7FAF9] px-4 py-10 text-[#010202]">
       <div className="mx-auto max-w-2xl space-y-5">
         <div className="flex items-center justify-between">
           <Link href="/" className="text-2xl font-extrabold tracking-tight">
-            Trust<span className="text-[#078879]">GO</span>
+            Trust<span className="text-[#1B554B]">GO</span>
           </Link>
-          <span className="rounded-full bg-[#e0f2eb] px-3 py-1 text-xs font-bold text-[#078879]">
+          <span className="rounded-full bg-[#E7F7F2] px-3 py-1 text-xs font-bold text-[#1B554B]">
             Live Shared Journey
           </span>
         </div>
 
         {loading ? (
-          <div className="rounded-2xl border border-[#dcece5] bg-white p-6 text-sm text-[#607a75]">
+          <div className="rounded-2xl border border-[#E2EAEC] bg-white p-6 text-sm text-[#52645F]">
             Loading live journey status...
           </div>
         ) : error || !journey ? (
@@ -79,7 +79,7 @@ function SharedJourneyContent() {
             {error || "This shared journey is unavailable."}
           </div>
         ) : (
-          <section className="space-y-4 rounded-2xl border border-[#dcece5] bg-white p-6 shadow-sm">
+          <section className="space-y-4 rounded-2xl border border-[#E2EAEC] bg-white p-6 shadow-sm">
             {journey.active_sos && (
               <div className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm font-bold text-red-700">
                 SOS Alert Active on this journey. TrustGO safety administrators have been notified.
@@ -89,7 +89,7 @@ function SharedJourneyContent() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="text-xl font-extrabold">{journey.ride_category}</h1>
-                <p className="font-mono text-xs text-[#718c85]">
+                <p className="font-mono text-xs text-[#687A75]">
                   Ride {journey.ride_id}
                 </p>
               </div>
@@ -102,9 +102,9 @@ function SharedJourneyContent() {
               </span>
             </div>
 
-            <div className="space-y-2 rounded-xl bg-[#f7fbf9] p-4 text-sm">
+            <div className="space-y-2 rounded-xl bg-[#F7FAF9] p-4 text-sm">
               <p>
-                <span className="font-semibold text-[#078879]">Pickup:</span>{" "}
+                <span className="font-semibold text-[#1B554B]">Pickup:</span>{" "}
                 {journey.pickup_address}
               </p>
               <p>
@@ -114,38 +114,38 @@ function SharedJourneyContent() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="rounded-xl bg-[#f7fbf9] p-4 text-xs">
-                <p className="font-bold uppercase tracking-wider text-[#078879]">
+              <div className="rounded-xl bg-[#F7FAF9] p-4 text-xs">
+                <p className="font-bold uppercase tracking-wider text-[#1B554B]">
                   Driver & Vehicle
                 </p>
-                <p className="mt-1 font-semibold text-[#183b38]">
+                <p className="mt-1 font-semibold text-[#010202]">
                   {journey.driver_first_name || "Pending assignment"}
                 </p>
-                <p className="mt-0.5 text-[#52716c]">
+                <p className="mt-0.5 text-[#52645F]">
                   {journey.vehicle_summary || "—"}
                 </p>
               </div>
 
-              <div className="rounded-xl bg-[#f7fbf9] p-4 text-xs">
-                <p className="font-bold uppercase tracking-wider text-[#078879]">
+              <div className="rounded-xl bg-[#F7FAF9] p-4 text-xs">
+                <p className="font-bold uppercase tracking-wider text-[#1B554B]">
                   Latest Location
                 </p>
                 {journey.latest_latitude != null &&
                 journey.latest_longitude != null ? (
                   <>
-                    <p className="mt-1 font-mono font-semibold text-[#183b38]">
+                    <p className="mt-1 font-mono font-semibold text-[#010202]">
                       {journey.latest_latitude.toFixed(5)},{" "}
                       {journey.latest_longitude.toFixed(5)}
                     </p>
                     {journey.latest_location_at && (
-                      <p className="mt-0.5 text-[#52716c]">
+                      <p className="mt-0.5 text-[#52645F]">
                         Updated{" "}
                         {new Date(journey.latest_location_at).toLocaleTimeString()}
                       </p>
                     )}
                   </>
                 ) : (
-                  <p className="mt-1 text-[#52716c]">Waiting for GPS update</p>
+                  <p className="mt-1 text-[#52645F]">Waiting for GPS update</p>
                 )}
               </div>
             </div>
@@ -160,8 +160,8 @@ export default function SharedJourneyPage() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#f7fbf9] px-4 py-10 text-[#183b38]">
-          <div className="mx-auto max-w-2xl rounded-2xl border border-[#d6e9e4] bg-white p-8 text-center text-sm text-[#52716c] shadow-sm">
+        <main className="min-h-screen bg-[#F7FAF9] px-4 py-10 text-[#010202]">
+          <div className="mx-auto max-w-2xl rounded-2xl border border-[#d6e9e4] bg-white p-8 text-center text-sm text-[#52645F] shadow-sm">
             Loading live shared journey...
           </div>
         </main>

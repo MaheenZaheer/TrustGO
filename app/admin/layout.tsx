@@ -28,7 +28,7 @@ export default async function AdminLayout({
   }
 
   return (
-    <div className="min-h-screen bg-[#f5f9f7] text-[#183b38] md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
+    <div className="min-h-screen bg-[#F4F7F7] text-[#010202] md:grid md:grid-cols-[16rem_minmax(0,1fr)]">
       <AdminNavigation />
       <main className="min-w-0 px-4 py-6 sm:px-6 lg:px-9 lg:py-8">{children}</main>
     </div>

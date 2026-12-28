@@ -189,3 +189,22 @@
 - Passenger ride history presents the persisted base fare, persisted distance fare and final/estimated stored fare without recalculating from current pricing. Payment method selection is described as recorded preference; card and wallet processing are explicitly unavailable.
 - Passenger navigation no longer links a passenger-role account directly to the driver-only dashboard. The driver dashboard checks `/api/auth/me` before driver-only APIs and explains the persisted `public.users.role` when the signed-in account is not a driver. The server authorization checks remain unchanged.
 - **Checks after this update:** `npm.cmd test` — **60 passed, 0 failed** (mocked Supabase); `npx.cmd --no-install next typegen`, `npx.cmd --no-install tsc --noEmit`, `npm.cmd run lint`, `npm.cmd run build` (**59/59 pages**) and `git diff --check` — **passed**. Live Supabase workflow, notification delivery, and browser document/GPS preview behavior remain unverified.
+
+## 2026-12-27 UI/UX Identity and Portal Pass
+
+- Applied the TrustGO forest, mint, pale grey-green, charcoal, white, and muted-blue palette across the existing public, passenger, driver, admin, authentication, verification, ride-history, and shared-journey screens. Added shared focus, card, button, map-frame, and navigation tokens in `app/globals.css` without changing API contracts or database structures.
+- Reworked passenger navigation into a persistent desktop sidebar and safe-area-aware six-action mobile bottom bar. Its links target the existing booking, ride history, safety toolkit, trusted-contact controls, and gender/profile preference sections; logout remains available on mobile. Enlarged the existing live Leaflet map responsively without replacing its real GPS, pickup, destination, route, driver, or tracking data.
+- Added a responsive in-page driver workspace navigation that targets existing overview, ride requests, active ride, vehicle/profile, and ride history sections. Existing availability checks, gender matching, six-document verification, acceptance, PIN, ride lifecycle, GPS, and earnings data remain connected to their existing handlers and APIs.
+- Updated shared admin navigation and all admin data views to the same design tokens. No SOS backend/API, emergency schema, or database migration was changed as part of this design pass.
+- Added admin ride lifecycle and driver application status bars computed only from the existing live overview counts; empty states remain explicit and no time-series or sample values were introduced.
+- **Checks after this pass:** `npm.cmd test` — **60 passed, 0 failed**; `npx.cmd --no-install tsc --noEmit` — **passed**; `npm.cmd run lint` — **passed**; `npx.cmd --no-install next build` — **passed (59/59 pages)**; `git diff --check` — **passed**. Live Supabase and browser-device verification were not performed.
+
+## 2026-12-28 Reference-led Layout Pass
+
+- Reworked the passenger workspace composition: a scrollable sticky booking panel sits beside a wider live map on desktop, while the map moves ahead of booking controls on narrow screens. Added a top account/notification bar, icon-led passenger navigation, blue-accent ride category selection, and retained the existing live booking, safety, notification, trusted contact, and journey controls.
+- Rebuilt the driver shell around a forest-green workspace sidebar and icon-led navigation. Added an active-ride Leaflet map using the assigned ride's stored pickup, destination and route coordinates plus the driver's current GPS position. Existing PIN, SOS, monitoring and lifecycle controls remain in the active ride panel.
+- Reworked admin navigation into a dark forest operations sidebar with icons and a stronger live overview header. The charts and metrics continue to use the existing admin overview response.
+- Added shared inline SVG portal icons; no dependency or schema changes were made.
+- The production server returned HTTP 200 for `/`, `/login`, `/signup`, `/passenger`, `/driver`, `/driver/verification`, and `/admin` in local route smoke checks. Headless browser/screenshot tooling is not installed in this workspace, so pixel-level desktop/mobile screenshot review could not be performed.
+- **Checks after this pass:** recorded after final validation below.
+- **Final validation:** `npm.cmd test` — 60 passed, 0 failed; `npm.cmd run lint` — passed; `npx.cmd --no-install tsc --noEmit` — passed; `npx.cmd --no-install next build` — passed (59/59 pages); production route smoke check — all seven sampled pages returned HTTP 200; `git diff --check` — passed.

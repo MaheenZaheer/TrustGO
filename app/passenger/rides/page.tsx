@@ -253,18 +253,18 @@ export default function PassengerRidesPage() {
           ? "/admin"
           : "/login";
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] px-4 text-[#183b38]">
-        <div className="w-full max-w-md rounded-2xl border border-[#dcece5] bg-white p-6 text-center shadow-sm">
-          <p className="text-xs font-bold uppercase tracking-widest text-[#078879]">
+      <main className="flex min-h-screen items-center justify-center bg-[#F7FAF9] px-4 text-[#010202]">
+        <div className="w-full max-w-md rounded-2xl border border-[#E2EAEC] bg-white p-6 text-center shadow-sm">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#1B554B]">
             TrustGO Role Protection
           </p>
           <h1 className="mt-2 text-xl font-extrabold">Passenger Bookings Only</h1>
-          <p className="mt-2 text-sm text-[#607a75]">
+          <p className="mt-2 text-sm text-[#52645F]">
             Your signed-in account has the &ldquo;{accountRole}&rdquo; role.
           </p>
           <Link
             href={portalHref}
-            className="mt-5 inline-block rounded-xl bg-[#078879] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#066e62]"
+            className="mt-5 inline-block rounded-xl bg-[#1B554B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#123F37]"
           >
             Go to your portal →
           </Link>
@@ -274,27 +274,27 @@ export default function PassengerRidesPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f7fbf9] text-[#183b38]">
+    <div className="min-h-screen bg-[#F7FAF9] text-[#010202]">
       <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
         <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <div>
             <Link
               href="/passenger"
-              className="text-sm font-semibold text-[#078879] hover:underline"
+              className="text-sm font-semibold text-[#1B554B] hover:underline"
             >
               ← Back to Passenger Dashboard
             </Link>
             <h1 className="mt-2 text-2xl font-extrabold sm:text-3xl">
               My Bookings & Ride History
             </h1>
-            <p className="mt-1 text-sm text-[#607a75]">
+            <p className="mt-1 text-sm text-[#52645F]">
               Live status updates, fare breakdown, and assigned driver details for your TrustGO bookings.
             </p>
           </div>
 
           <Link
             href="/passenger"
-            className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#066e62]"
+            className="rounded-xl bg-[#1B554B] px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-[#123F37]"
           >
             + Book New Ride
           </Link>
@@ -312,7 +312,7 @@ export default function PassengerRidesPage() {
         {message && (
           <div
             role="status"
-            className="mb-4 rounded-xl border border-[#b8ddd0] bg-[#e0f2eb] p-4 text-sm text-[#066e62]"
+            className="mb-4 rounded-xl border border-[#B7E9DC] bg-[#E7F7F2] p-4 text-sm text-[#123F37]"
           >
             {message}
           </div>
@@ -337,8 +337,8 @@ export default function PassengerRidesPage() {
               }}
               className={`rounded-xl px-4 py-2 text-xs font-semibold transition ${
                 filter === tab.key
-                  ? "bg-[#078879] text-white"
-                  : "border border-[#dcece5] bg-white text-[#52716c] hover:border-[#078879]"
+                  ? "bg-[#1B554B] text-white"
+                  : "border border-[#E2EAEC] bg-white text-[#52645F] hover:border-[#1B554B]"
               }`}
             >
               {tab.label} ({filterCounts[tab.key]})
@@ -347,20 +347,20 @@ export default function PassengerRidesPage() {
         </div>
 
         {loading ? (
-          <div className="rounded-2xl border border-[#dcece5] bg-white p-8 text-center text-sm text-[#607a75]">
+          <div className="rounded-2xl border border-[#E2EAEC] bg-white p-8 text-center text-sm text-[#52645F]">
             Loading your bookings from Supabase...
           </div>
         ) : filteredRides.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[#cce8df] bg-white p-8 text-center">
-            <p className="font-semibold text-[#183b38]">
+          <div className="rounded-2xl border border-dashed border-[#CDEFE5] bg-white p-8 text-center">
+            <p className="font-semibold text-[#010202]">
               No bookings found for this filter.
             </p>
-            <p className="mt-1 text-sm text-[#607a75]">
+            <p className="mt-1 text-sm text-[#52645F]">
               Book a ride from the Passenger Dashboard to see it tracked here.
             </p>
             <Link
               href="/passenger"
-              className="mt-4 inline-block rounded-xl bg-[#078879] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#066e62]"
+              className="mt-4 inline-block rounded-xl bg-[#1B554B] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#123F37]"
             >
               Go to Book a Ride
             </Link>
@@ -372,7 +372,7 @@ export default function PassengerRidesPage() {
               return (
                 <article
                   key={ride.id}
-                  className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm"
+                  className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -388,21 +388,21 @@ export default function PassengerRidesPage() {
                           {getStatusLabel(ride.status)}
                         </span>
                       </div>
-                      <p className="mt-1 font-mono text-xs text-[#718c85]">
+                      <p className="mt-1 font-mono text-xs text-[#687A75]">
                         Booking ID: {ride.id}
                       </p>
                     </div>
 
                     <div className="text-right">
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#718c85]">
+                      <p className="text-[10px] font-semibold uppercase tracking-wide text-[#687A75]">
                         {ride.final_fare != null ? "Final fare" : "Estimated fare"}
                       </p>
-                      <p className="text-xl font-extrabold text-[#078879]">
+                      <p className="text-xl font-extrabold text-[#1B554B]">
                         {formatCurrencyPkr(
                           ride.final_fare ?? ride.estimated_fare
                         )}
                       </p>
-                      <p className="text-xs text-[#718c85]">
+                      <p className="text-xs text-[#687A75]">
                         {new Date(
                           ride.requested_at || ride.created_at
                         ).toLocaleString()}
@@ -411,9 +411,9 @@ export default function PassengerRidesPage() {
                   </div>
 
                   <div className="mt-4 grid gap-4 md:grid-cols-2">
-                    <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-3.5 text-sm">
+                    <div className="space-y-1.5 rounded-xl bg-[#F7FAF9] p-3.5 text-sm">
                       <p className="break-words">
-                        <span className="font-semibold text-[#078879]">
+                        <span className="font-semibold text-[#1B554B]">
                           Pickup:
                         </span>{" "}
                         {ride.pickup_address}
@@ -424,7 +424,7 @@ export default function PassengerRidesPage() {
                         </span>{" "}
                         {ride.destination_address}
                       </p>
-                      <div className="flex flex-wrap gap-3 pt-1 text-xs text-[#607a75]">
+                      <div className="flex flex-wrap gap-3 pt-1 text-xs text-[#52645F]">
                         <span>
                           Distance:{" "}
                           {ride.distance_km != null
@@ -440,24 +440,24 @@ export default function PassengerRidesPage() {
                       </div>
                     </div>
 
-                    <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-3.5 text-xs text-[#52716c]">
+                    <div className="space-y-1.5 rounded-xl bg-[#F7FAF9] p-3.5 text-xs text-[#52645F]">
                       <div className="flex justify-between">
                         <span>Base fare</span>
-                        <span className="font-semibold text-[#183b38]">
+                        <span className="font-semibold text-[#010202]">
                           {formatCurrencyPkr(ride.base_fare)}
                         </span>
                       </div>
                       {ride.rate_per_km != null && (
                         <div className="flex justify-between">
                           <span>Rate per kilometre</span>
-                          <span className="font-semibold text-[#183b38]">
+                          <span className="font-semibold text-[#010202]">
                             {formatCurrencyPkr(ride.rate_per_km)}
                           </span>
                         </div>
                       )}
                       <div className="flex justify-between">
                         <span>Additional / distance fare</span>
-                        <span className="font-semibold text-[#183b38]">
+                        <span className="font-semibold text-[#010202]">
                           {formatCurrencyPkr(ride.additional_fare)}
                         </span>
                       </div>
@@ -468,7 +468,7 @@ export default function PassengerRidesPage() {
                       )}
                       <div className="flex justify-between">
                         <span>Payment method & status</span>
-                        <span className="font-semibold uppercase text-[#183b38]">
+                        <span className="font-semibold uppercase text-[#010202]">
                           {ride.payment_method || "cash"} •{" "}
                           {ride.payment_status || "pending"}
                         </span>
@@ -476,7 +476,7 @@ export default function PassengerRidesPage() {
                       {ride.driver_gender_preference && (
                         <div className="flex justify-between">
                           <span>Driver gender matching</span>
-                          <span className="font-semibold capitalize text-[#183b38]">
+                          <span className="font-semibold capitalize text-[#010202]">
                             {ride.driver_gender_preference}
                           </span>
                         </div>
@@ -488,12 +488,12 @@ export default function PassengerRidesPage() {
                         </div>
                       )}
                       {driver ? (
-                        <div className="mt-2 border-t border-[#e3eee9] pt-2 text-[#183b38]">
+                        <div className="mt-2 border-t border-[#E2EAEC] pt-2 text-[#010202]">
                           <p className="font-bold">
                             Driver: {driver.full_name}
                             {driver.phone ? ` (${driver.phone})` : ""}
                           </p>
-                          <p className="text-[#52716c]">
+                          <p className="text-[#52645F]">
                             {[
                               driver.vehicle_type,
                               driver.color,
@@ -508,7 +508,7 @@ export default function PassengerRidesPage() {
                           </p>
                         </div>
                       ) : (
-                        <p className="pt-1 text-[#718c85]">
+                        <p className="pt-1 text-[#687A75]">
                           Driver: Not assigned yet
                         </p>
                       )}
@@ -532,7 +532,7 @@ export default function PassengerRidesPage() {
                 </article>
               );
             })}
-            <div className="overflow-hidden rounded-2xl border border-[#dcece5] bg-white shadow-sm">
+            <div className="overflow-hidden rounded-2xl border border-[#E2EAEC] bg-white shadow-sm">
               <PaginationControls
                 page={page}
                 pageSize={PAGE_SIZE}

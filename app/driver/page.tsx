@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { PaginationControls } from "@/components/portal-ui";
+import { PaginationControls, PortalIcon, type PortalIconName } from "@/components/portal-ui";
 import { LivePhotoVerificationCard } from "@/components/LivePhotoVerificationCard";
 import {
   isFemaleRideRequiringLivePhoto,
@@ -24,6 +25,32 @@ import {
   type AssignedPassengerDetails,
   type RideRecord,
 } from "@/lib/rides";
+
+const DriverRideMap = dynamic(() => import("@/components/DriverRideMap"), {
+  ssr: false,
+  loading: () => <div className="h-64 animate-pulse rounded-2xl bg-[#E2EAEC]" />,
+});
+
+function readDriverRideRoute(value: unknown): [number, number][] {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 10_000) return [];
+  const points: [number, number][] = [];
+  for (const point of value) {
+    if (
+      !Array.isArray(point) ||
+      point.length < 2 ||
+      typeof point[0] !== "number" ||
+      !Number.isFinite(point[0]) ||
+      point[0] < -180 ||
+      point[0] > 180 ||
+      typeof point[1] !== "number" ||
+      !Number.isFinite(point[1]) ||
+      point[1] < -90 ||
+      point[1] > 90
+    ) return [];
+    points.push([point[1], point[0]]);
+  }
+  return points;
+}
 
 type DriverProfile = {
   id: string;
@@ -1031,8 +1058,8 @@ export default function DriverDashboardPage() {
 
   if (loading) {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] text-[#183b38]">
-        <p className="text-sm font-medium text-[#607a75]">
+      <main className="flex min-h-screen items-center justify-center bg-[#F7FAF9] text-[#010202]">
+        <p className="text-sm font-medium text-[#52645F]">
           Loading Driver Portal...
         </p>
       </main>
@@ -1041,15 +1068,15 @@ export default function DriverDashboardPage() {
 
   if (!profile || profile.role !== "driver") {
     return (
-      <main className="flex min-h-screen items-center justify-center bg-[#f7fbf9] px-4 text-[#183b38]">
-        <div className="max-w-md rounded-2xl border border-[#dcece5] bg-white p-6 text-center shadow-sm">
+      <main className="flex min-h-screen items-center justify-center bg-[#F7FAF9] px-4 text-[#010202]">
+        <div className="max-w-md rounded-2xl border border-[#E2EAEC] bg-white p-6 text-center shadow-sm">
           <h1 className="text-xl font-extrabold">Driver Portal Access</h1>
           {error ? (
-            <p role="alert" className="mt-2 text-sm text-[#607a75]">
+            <p role="alert" className="mt-2 text-sm text-[#52645F]">
               {error}
             </p>
           ) : (
-            <p className="mt-2 text-sm text-[#607a75]">
+            <p className="mt-2 text-sm text-[#52645F]">
               This dashboard is restricted to accounts registered with the{" "}
               <span className="font-semibold">driver</span> role.
             </p>
@@ -1057,7 +1084,7 @@ export default function DriverDashboardPage() {
           <div className="mt-5 flex justify-center gap-3">
             <Link
               href={persistedAccountRole === "admin" ? "/admin" : "/passenger"}
-              className="rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-semibold text-white"
+              className="rounded-xl bg-[#1B554B] px-4 py-2.5 text-sm font-semibold text-white"
             >
               {persistedAccountRole === "admin"
                 ? "Go to Admin Dashboard"
@@ -1066,7 +1093,7 @@ export default function DriverDashboardPage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55]"
+              className="rounded-xl border border-[#D7E3E5] px-4 py-2.5 text-sm font-semibold text-[#1B554B]"
             >
               Log out
             </button>
@@ -1077,22 +1104,53 @@ export default function DriverDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f7fbf9] text-[#183b38]">
-      <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
-        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+    <div className="min-h-screen bg-[#F1F5F4] text-[#010202] md:flex">
+      <aside className="hidden w-60 shrink-0 flex-col bg-[#123F37] px-4 py-6 text-white shadow-xl md:sticky md:top-0 md:flex md:h-screen">
+        <Link href="/driver" className="flex items-center gap-3 rounded-2xl px-2 py-3">
+          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[#24B491] text-sm font-black text-[#010202]">TG</span>
+          <span><span className="block text-lg font-extrabold tracking-tight">TrustGO</span><span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60">Driver workspace</span></span>
+        </Link>
+        <div className="mt-7 rounded-2xl border border-white/10 bg-white/5 p-3">
+          <p className="text-xs text-white/55">Signed in as</p>
+          <p className="mt-1 truncate text-sm font-semibold">{profile.full_name}</p>
+        </div>
+        <nav aria-label="Driver workspace navigation" className="mt-6 flex flex-col gap-1.5">
+          {([
+            ["#driver-overview", "Overview & earnings", "overview"],
+            ["#ride-requests", "Ride requests", "car"],
+            ["#active-ride", "Active journey", "map-pin"],
+            ["#driver-profile", "Profile & vehicle", "user"],
+            ["#ride-history", "Ride history", "history"],
+            ["/driver/verification", "Verification centre", "review"],
+          ] as [string, string, PortalIconName][]).map(([href, label, icon], index) => (
+            href.startsWith("/") ? (
+              <Link key={href} href={href} className="flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium text-white/70 hover:bg-white/10 hover:text-white"><PortalIcon name={icon} className="h-5 w-5" />{label}</Link>
+            ) : (
+              <a key={href} href={href} className={`flex items-center gap-3 rounded-xl px-3 py-3 text-sm font-medium ${index === 0 ? "bg-white/10 text-white" : "text-white/70 hover:bg-white/10 hover:text-white"}`}><PortalIcon name={icon} className="h-5 w-5" />{label}</a>
+            )
+          ))}
+        </nav>
+        <div className="mt-auto rounded-2xl bg-[#24B491] p-4 text-[#010202]">
+          <p className="text-xs font-bold uppercase tracking-wide">Safety comes first</p>
+          <p className="mt-1 text-xs leading-5 text-[#123F37]">Ride PIN, live GPS and journey alerts stay connected to each assigned ride.</p>
+        </div>
+      </aside>
+      <main className="min-w-0 flex-1">
+      <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+        <header className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
           <div>
             <div className="flex items-center gap-2">
               <Link href="/" className="text-xl font-extrabold">
-                Trust<span className="text-[#078879]">GO</span>
+                Trust<span className="text-[#1B554B]">GO</span>
               </Link>
-              <span className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-xs font-bold text-[#078879]">
+              <span className="rounded-full bg-[#E7F7F2] px-2.5 py-0.5 text-xs font-bold text-[#1B554B]">
                 DRIVER PORTAL
               </span>
             </div>
             <h1 className="mt-1 text-2xl font-extrabold">
               Welcome, {profile.full_name}
             </h1>
-            <p role="status" aria-live="polite" className="text-xs text-[#607a75]">
+            <p role="status" aria-live="polite" className="text-xs text-[#52645F]">
               {gpsStatus ||
                 (coords
                   ? `GPS: ${coords.lat.toFixed(5)}, ${coords.lng.toFixed(5)}${
@@ -1146,7 +1204,7 @@ export default function DriverDashboardPage() {
                 disabled={Boolean(activeAssignedRide)}
                 className={`rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
                   isAvailable
-                    ? "border-[#078879] bg-[#e0f2eb] text-[#078879]"
+                    ? "border-[#1B554B] bg-[#E7F7F2] text-[#1B554B]"
                     : "border-amber-300 bg-amber-50 text-amber-800"
                 } disabled:cursor-not-allowed disabled:opacity-50`}
               >
@@ -1157,13 +1215,20 @@ export default function DriverDashboardPage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="rounded-xl border border-[#d7e6df] px-4 py-2.5 text-sm font-semibold text-[#315b55] hover:bg-[#f2f9f6]"
+              className="rounded-xl border border-[#D7E3E5] px-4 py-2.5 text-sm font-semibold text-[#1B554B] hover:bg-[#F1F8F7]"
             >
               Log out
             </button>
           </div>
         </header>
 
+        <nav aria-label="Driver workspace navigation" className="sticky top-0 z-20 mb-5 flex gap-2 overflow-x-auto rounded-2xl border border-[#E2EAEC] bg-white/90 p-2 shadow-sm backdrop-blur md:hidden">
+          <a href="#driver-overview" className="tg-nav-link shrink-0 px-3 py-2 text-xs font-semibold sm:text-sm">Overview</a>
+          <a href="#ride-requests" className="tg-nav-link shrink-0 px-3 py-2 text-xs font-semibold sm:text-sm">Requests</a>
+          <a href="#active-ride" className="tg-nav-link shrink-0 px-3 py-2 text-xs font-semibold sm:text-sm">Active ride</a>
+          <a href="#driver-profile" className="tg-nav-link shrink-0 px-3 py-2 text-xs font-semibold sm:text-sm">Profile &amp; vehicle</a>
+          <a href="#ride-history" className="tg-nav-link shrink-0 px-3 py-2 text-xs font-semibold sm:text-sm">History</a>
+        </nav>
         {error && (
           <div
             role="alert"
@@ -1176,7 +1241,7 @@ export default function DriverDashboardPage() {
         {message && (
           <div
             role="status"
-            className="mb-4 rounded-xl border border-[#b8ddd0] bg-[#e0f2eb] p-4 text-sm font-medium text-[#066e62]"
+            className="mb-4 rounded-xl border border-[#B7E9DC] bg-[#E7F7F2] p-4 text-sm font-medium text-[#123F37]"
           >
             {message}
           </div>
@@ -1228,7 +1293,7 @@ export default function DriverDashboardPage() {
                   </div>
                   <Link
                     href="/driver/verification"
-                    className="shrink-0 rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62]"
+                    className="shrink-0 rounded-xl bg-[#1B554B] px-4 py-2 text-xs font-bold text-white hover:bg-[#123F37]"
                   >
                     Open Verification Portal →
                   </Link>
@@ -1237,17 +1302,17 @@ export default function DriverDashboardPage() {
             );
           })()}
 
-        <section className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+        <section id="driver-overview" className="scroll-mt-20 mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <div className="rounded-2xl border border-[#E2EAEC] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#52645F]">
               Vehicle verification
             </p>
             <p className="mt-1 font-bold">
               {vehicle?.is_verified ? "Verified" : "Pending verification"}
             </p>
           </div>
-          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+          <div className="rounded-2xl border border-[#E2EAEC] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#52645F]">
               Driver application
             </p>
             <p className="mt-1 font-bold capitalize">
@@ -1255,13 +1320,13 @@ export default function DriverDashboardPage() {
             </p>
             <Link
               href="/driver/verification"
-              className="mt-2 inline-block text-xs font-semibold text-[#078879] underline"
+              className="mt-2 inline-block text-xs font-semibold text-[#1B554B] underline"
             >
               View or submit documents
             </Link>
           </div>
-          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+          <div className="rounded-2xl border border-[#E2EAEC] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#52645F]">
               Women Driver eligibility
             </p>
             <p className="mt-1 font-bold">
@@ -1270,14 +1335,21 @@ export default function DriverDashboardPage() {
                 : "Not verified"}
             </p>
           </div>
-          <div className="rounded-2xl border border-[#dcece5] bg-white p-4 shadow-sm">
-            <p className="text-xs font-semibold uppercase tracking-wide text-[#607a75]">
+          <div className="rounded-2xl border border-[#E2EAEC] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#52645F]">
+              Completed rides
+            </p>
+            <p className="mt-1 font-bold tabular-nums">{earnings?.completed_rides ?? 0}</p>
+            <p className="text-xs text-[#52645F]">Based on your completed ride records</p>
+          </div>
+          <div className="rounded-2xl border border-[#E2EAEC] bg-white p-4 shadow-sm">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#52645F]">
               Paid completed fares
             </p>
-            <p className="mt-1 font-bold text-[#078879]">
+            <p className="mt-1 font-bold text-[#1B554B]">
               {formatCurrencyPkr(earnings?.total_paid_fares)}
             </p>
-            <p className="text-xs text-[#607a75]">
+            <p className="text-xs text-[#52645F]">
               {earnings
                 ? `${earnings.paid_rides} paid of ${earnings.completed_rides} completed rides`
                 : "Earnings unavailable"}
@@ -1287,10 +1359,10 @@ export default function DriverDashboardPage() {
 
         {/* Active Assigned Ride */}
         {activeAssignedRide && (
-          <section className="mb-6 rounded-2xl border border-[#078879] bg-white p-5 shadow-sm">
+          <section id="active-ride" className="scroll-mt-20 mb-6 rounded-2xl border border-[#1B554B] bg-white p-5 shadow-sm">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                   Your Active Ride
                 </p>
                 <h2 className="mt-0.5 text-xl font-extrabold">
@@ -1313,9 +1385,9 @@ export default function DriverDashboardPage() {
             </div>
 
             <div className="mt-4 grid gap-4 md:grid-cols-2">
-              <div className="space-y-1.5 rounded-xl bg-[#f7fbf9] p-4 text-sm">
+              <div className="space-y-1.5 rounded-2xl bg-[#F1F8F7] p-4 text-sm">
                 <p>
-                  <span className="font-semibold text-[#078879]">Pickup:</span>{" "}
+                  <span className="font-semibold text-[#1B554B]">Pickup:</span>{" "}
                   {activeAssignedRide.pickup_address}
                 </p>
                 <p>
@@ -1324,16 +1396,30 @@ export default function DriverDashboardPage() {
                   </span>{" "}
                   {activeAssignedRide.destination_address}
                 </p>
-                <p className="text-xs text-[#607a75]">
+                <p className="text-xs text-[#52645F]">
                   {activeAssignedRide.distance_km} km •{" "}
                   {activeAssignedRide.estimated_duration_minutes ?? "—"} min •{" "}
                   Payment:{" "}
                   {(activeAssignedRide.payment_method || "cash").toUpperCase()}
                 </p>
+                <div className="mt-4 overflow-hidden rounded-2xl border border-[#D7E3E5] bg-white p-1.5">
+                  <div className="mb-1 flex items-center justify-between gap-2 px-2 py-1.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-[#1B554B]">Journey map</span>
+                    <span className="text-[10px] text-[#52645F]">Live driver GPS</span>
+                  </div>
+                  <div className="h-64 overflow-hidden rounded-xl">
+                    <DriverRideMap
+                      pickup={{ lat: activeAssignedRide.pickup_latitude, lng: activeAssignedRide.pickup_longitude, name: activeAssignedRide.pickup_address }}
+                      destination={{ lat: activeAssignedRide.destination_latitude, lng: activeAssignedRide.destination_longitude, name: activeAssignedRide.destination_address }}
+                      driverLocation={coords}
+                      routeCoordinates={readDriverRideRoute(activeAssignedRide.route_coordinates)}
+                    />
+                  </div>
+                </div>
               </div>
 
-              <div className="rounded-xl bg-[#f7fbf9] p-4 text-sm">
-                <p className="text-xs font-bold uppercase tracking-wider text-[#078879]">
+              <div className="rounded-xl bg-[#F7FAF9] p-4 text-sm">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                   Passenger
                 </p>
                 {passengerDetailsByRide[activeAssignedRide.id] ? (
@@ -1342,14 +1428,14 @@ export default function DriverDashboardPage() {
                       {passengerDetailsByRide[activeAssignedRide.id].full_name}
                     </p>
                     {passengerDetailsByRide[activeAssignedRide.id].phone && (
-                      <p className="text-xs text-[#52716c]">
+                      <p className="text-xs text-[#52645F]">
                         Phone:{" "}
                         {passengerDetailsByRide[activeAssignedRide.id].phone}
                       </p>
                     )}
                   </div>
                 ) : (
-                  <p className="mt-1 text-xs text-[#607a75]">
+                  <p className="mt-1 text-xs text-[#52645F]">
                     Loading passenger contact...
                   </p>
                 )}
@@ -1367,7 +1453,7 @@ export default function DriverDashboardPage() {
                           setRidePinInput(e.target.value.replace(/\D/g, "").slice(0, 4))
                         }
                         placeholder="4-digit Ride PIN"
-                        className="w-36 rounded-lg border border-[#d7e6df] px-3 py-1.5 font-mono text-sm font-bold tracking-widest outline-none focus:border-[#078879] disabled:bg-gray-100"
+                        className="w-36 rounded-lg border border-[#D7E3E5] px-3 py-1.5 font-mono text-sm font-bold tracking-widest outline-none focus:border-[#1B554B] disabled:bg-gray-100"
                       />
                       <button
                         type="button"
@@ -1378,7 +1464,7 @@ export default function DriverDashboardPage() {
                           busyRideId === activeAssignedRide.id ||
                           !activeRideLivePhotoApproved
                         }
-                        className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white hover:bg-[#066e62] disabled:opacity-50"
+                        className="rounded-xl bg-[#1B554B] px-4 py-2 text-xs font-bold text-white hover:bg-[#123F37] disabled:opacity-50"
                       >
                         {!activeRideLivePhotoApproved
                           ? "Verify Live Photos First"
@@ -1425,7 +1511,7 @@ export default function DriverDashboardPage() {
                           monitorEvaluation.isRouteDeviation ||
                           monitorEvaluation.isUnusualStop
                             ? "border-amber-300 bg-amber-50 text-amber-900"
-                            : "border-[#cce8df] bg-white text-[#315b55]"
+                            : "border-[#CDEFE5] bg-white text-[#1B554B]"
                         }`}
                       >
                         <p className="font-bold uppercase tracking-wider">
@@ -1490,27 +1576,27 @@ export default function DriverDashboardPage() {
 
         <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
           {/* Incoming Pending Requests */}
-          <section className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+          <section id="ride-requests" className="scroll-mt-20 rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold">
                   Pending Ride Requests ({pendingRides.length})
                 </h2>
-                <p className="text-xs text-[#607a75]">
+                <p className="text-xs text-[#52645F]">
                   New passenger requests appear automatically via Supabase Realtime.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => void loadDriverRides()}
-                className="text-xs font-semibold text-[#078879] hover:underline"
+                className="text-xs font-semibold text-[#1B554B] hover:underline"
               >
                 Refresh
               </button>
             </div>
 
             {pendingRides.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[#cce8df] bg-[#f7fbf9] p-6 text-center text-sm text-[#607a75]">
+              <div className="rounded-xl border border-dashed border-[#CDEFE5] bg-[#F7FAF9] p-6 text-center text-sm text-[#52645F]">
                 No pending ride requests right now.
               </div>
             ) : (
@@ -1518,40 +1604,40 @@ export default function DriverDashboardPage() {
                 {pendingRides.map((ride) => (
                   <article
                     key={ride.id}
-                    className="rounded-xl border border-[#e3eee9] p-4"
+                    className="rounded-xl border border-[#E2EAEC] p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-full bg-[#e0f2eb] px-2.5 py-0.5 text-xs font-bold text-[#078879]">
+                        <span className="rounded-full bg-[#E7F7F2] px-2.5 py-0.5 text-xs font-bold text-[#1B554B]">
                           {ride.ride_category || ride.ride_type}
                         </span>
-                        <span className="rounded-full border border-[#d7e6df] bg-[#f7fbf9] px-2.5 py-0.5 text-[11px] font-semibold text-[#315b55]">
+                        <span className="rounded-full border border-[#D7E3E5] bg-[#F7FAF9] px-2.5 py-0.5 text-[11px] font-semibold text-[#1B554B]">
                           {ride.driver_gender_preference === "female"
                             ? "Female driver only"
                             : ride.driver_gender_preference === "male"
                               ? "Male driver"
                               : "Either driver"}
                         </span>
-                        <span className="font-mono text-[11px] text-[#829892]">
+                        <span className="font-mono text-[11px] text-[#7B8C88]">
                           {ride.id}
                         </span>
                       </div>
-                      <span className="text-lg font-extrabold text-[#078879]">
+                      <span className="text-lg font-extrabold text-[#1B554B]">
                         {formatCurrencyPkr(
                           ride.final_fare ?? ride.estimated_fare
                         )}
                       </span>
                     </div>
 
-                    <div className="mt-2.5 space-y-1 text-xs text-[#52716c]">
+                    <div className="mt-2.5 space-y-1 text-xs text-[#52645F]">
                       <p className="break-words">
-                        <span className="font-semibold text-[#183b38]">
+                        <span className="font-semibold text-[#010202]">
                           Pickup:
                         </span>{" "}
                         {ride.pickup_address}
                       </p>
                       <p className="break-words">
-                        <span className="font-semibold text-[#183b38]">
+                        <span className="font-semibold text-[#010202]">
                           Destination:
                         </span>{" "}
                         {ride.destination_address}
@@ -1559,7 +1645,7 @@ export default function DriverDashboardPage() {
                     </div>
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#eef5f2] pt-3">
-                      <span className="text-xs text-[#718c85]">
+                      <span className="text-xs text-[#687A75]">
                         {ride.distance_km ?? "—"} km •{" "}
                         {ride.estimated_duration_minutes ?? "—"} min •{" "}
                         {(ride.payment_method || "cash").toUpperCase()}
@@ -1573,7 +1659,7 @@ export default function DriverDashboardPage() {
                           type="button"
                           onClick={() => handleRejectRide(ride)}
                           disabled={busyRideId === ride.id}
-                          className="rounded-xl border border-[#d7e6df] px-3 py-2 text-xs font-semibold text-[#52716c] transition hover:bg-[#f2f9f6] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="rounded-xl border border-[#D7E3E5] px-3 py-2 text-xs font-semibold text-[#52645F] transition hover:bg-[#F1F8F7] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           Dismiss
                         </button>
@@ -1586,7 +1672,7 @@ export default function DriverDashboardPage() {
                             !isOnline ||
                             !isAvailable
                           }
-                          className="rounded-xl bg-[#078879] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#066e62] disabled:cursor-not-allowed disabled:opacity-50"
+                          className="rounded-xl bg-[#1B554B] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#123F37] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {busyRideId === ride.id
                             ? "Working..."
@@ -1605,19 +1691,19 @@ export default function DriverDashboardPage() {
           </section>
 
           {/* Driver Vehicle & Gender Setup + Recent Assigned Rides */}
-          <section className="space-y-6">
+          <section id="driver-profile" className="scroll-mt-20 space-y-6">
             <form
               onSubmit={handleSaveDriverSetup}
-              className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm"
+              className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm"
             >
               <h2 className="text-lg font-bold">Driver & Vehicle Profile</h2>
-              <p className="mt-1 text-xs text-[#607a75]">
+              <p className="mt-1 text-xs text-[#52645F]">
                 Vehicle details are reviewed before your account can receive rides.
               </p>
 
               <div className="mt-4 space-y-3 text-sm">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                  <label className="mb-1 block text-xs font-semibold text-[#1B554B]">
                     Self-reported gender
                   </label>
                   <select
@@ -1631,7 +1717,7 @@ export default function DriverDashboardPage() {
                       }
                     }}
                     required
-                    className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879] disabled:bg-[#f2f9f6] disabled:text-[#607a75]"
+                    className="w-full rounded-xl border border-[#D7E3E5] px-3 py-2 text-sm outline-none focus:border-[#1B554B] disabled:bg-[#F1F8F7] disabled:text-[#52645F]"
                   >
                     <option value="" disabled>
                       Select gender
@@ -1639,38 +1725,38 @@ export default function DriverDashboardPage() {
                     <option value="female">Female</option>
                     <option value="male">Male</option>
                   </select>
-                  <p className="mt-1 text-[11px] text-[#607a75]">
+                  <p className="mt-1 text-[11px] text-[#52645F]">
                     Women Driver eligibility stays disabled until an administrator verifies this information.
                   </p>
                 </div>
                 {genderInput === "female" && (
-                  <label className="flex items-start gap-2.5 rounded-xl border border-[#dcece5] bg-[#f7fbf9] p-3 text-xs text-[#315b55]">
+                  <label className="flex items-start gap-2.5 rounded-xl border border-[#E2EAEC] bg-[#F7FAF9] p-3 text-xs text-[#1B554B]">
                     <input
                       type="checkbox"
                       checked={acceptMalePassengers}
                       onChange={(event) =>
                         setAcceptMalePassengers(event.target.checked)
                       }
-                      className="mt-0.5 h-4 w-4 rounded border-[#d7e6df] text-[#078879]"
+                      className="mt-0.5 h-4 w-4 rounded border-[#D7E3E5] text-[#1B554B]"
                     />
                     <span>
-                      <span className="font-semibold text-[#183b38]">
+                      <span className="font-semibold text-[#010202]">
                         Allow male passengers to book my rides
                       </span>
-                      <span className="mt-0.5 block text-[11px] text-[#607a75]">
+                      <span className="mt-0.5 block text-[11px] text-[#52645F]">
                         Off by default. Enable only if you explicitly want to receive ride requests from male passengers.
                       </span>
                     </span>
                   </label>
                 )}
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                  <label className="mb-1 block text-xs font-semibold text-[#1B554B]">
                     Vehicle category
                   </label>
                   <select
                     value={vehicleType}
                     onChange={(e) => setVehicleType(e.target.value)}
-                    className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                    className="w-full rounded-xl border border-[#D7E3E5] px-3 py-2 text-sm outline-none focus:border-[#1B554B]"
                   >
                     {vehicleType &&
                       !["Standard", "Premium", "SUV"].includes(vehicleType) && (
@@ -1686,7 +1772,7 @@ export default function DriverDashboardPage() {
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                    <label className="mb-1 block text-xs font-semibold text-[#1B554B]">
                       Make
                     </label>
                     <input
@@ -1695,11 +1781,11 @@ export default function DriverDashboardPage() {
                       required
                       maxLength={80}
                       placeholder="e.g. Suzuki"
-                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                      className="w-full rounded-xl border border-[#D7E3E5] px-3 py-2 text-sm outline-none focus:border-[#1B554B]"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                    <label className="mb-1 block text-xs font-semibold text-[#1B554B]">
                       Model
                     </label>
                     <input
@@ -1708,14 +1794,14 @@ export default function DriverDashboardPage() {
                       required
                       maxLength={80}
                       placeholder="e.g. Alto"
-                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                      className="w-full rounded-xl border border-[#D7E3E5] px-3 py-2 text-sm outline-none focus:border-[#1B554B]"
                     />
                   </div>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                    <label className="mb-1 block text-xs font-semibold text-[#1B554B]">
                       Color
                     </label>
                     <input
@@ -1724,11 +1810,11 @@ export default function DriverDashboardPage() {
                       required
                       maxLength={40}
                       placeholder="e.g. White"
-                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                      className="w-full rounded-xl border border-[#D7E3E5] px-3 py-2 text-sm outline-none focus:border-[#1B554B]"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#315b55]">
+                    <label className="mb-1 block text-xs font-semibold text-[#1B554B]">
                       Plate Number
                     </label>
                     <input
@@ -1737,7 +1823,7 @@ export default function DriverDashboardPage() {
                       required
                       maxLength={24}
                       placeholder="e.g. LEA-1234"
-                      className="w-full rounded-xl border border-[#d7e6df] px-3 py-2 text-sm outline-none focus:border-[#078879]"
+                      className="w-full rounded-xl border border-[#D7E3E5] px-3 py-2 text-sm outline-none focus:border-[#1B554B]"
                     />
                   </div>
                 </div>
@@ -1745,7 +1831,7 @@ export default function DriverDashboardPage() {
                 <button
                   type="submit"
                   disabled={savingSetup}
-                  className="w-full rounded-xl bg-[#078879] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#066e62] disabled:opacity-50"
+                  className="w-full rounded-xl bg-[#1B554B] px-4 py-2.5 text-sm font-bold text-white transition hover:bg-[#123F37] disabled:opacity-50"
                 >
                   {savingSetup ? "Saving..." : "Save Vehicle Info"}
                 </button>
@@ -1753,14 +1839,14 @@ export default function DriverDashboardPage() {
             </form>
 
             {notifications.length > 0 && (
-              <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+              <div className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
                 <div className="mb-3 flex items-center justify-between gap-2">
                   <h2 className="text-lg font-bold">Notifications</h2>
                   {notifications.some((n) => !n.is_read) && (
                     <button
                       type="button"
                       onClick={() => void handleMarkNotificationsRead()}
-                      className="text-xs font-semibold text-[#078879] hover:underline"
+                      className="text-xs font-semibold text-[#1B554B] hover:underline"
                     >
                       Mark all read
                     </button>
@@ -1772,8 +1858,8 @@ export default function DriverDashboardPage() {
                       key={notif.id}
                       className={`rounded-xl border p-3 text-xs ${
                         notif.is_read
-                          ? "border-[#e3eee9] bg-[#fbfdfc] text-[#607a75]"
-                          : "border-[#b8ddd0] bg-[#e0f2eb]/50 text-[#183b38]"
+                          ? "border-[#E2EAEC] bg-[#fbfdfc] text-[#52645F]"
+                          : "border-[#B7E9DC] bg-[#E7F7F2]/50 text-[#010202]"
                       }`}
                     >
                       <p className="font-bold">{notif.title}</p>
@@ -1784,12 +1870,12 @@ export default function DriverDashboardPage() {
               </div>
             )}
 
-            <div className="rounded-2xl border border-[#dcece5] bg-white p-5 shadow-sm">
+            <div id="ride-history" className="scroll-mt-20 rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
               <h2 className="mb-3 text-lg font-bold">
                 Ride History ({myRides.length})
               </h2>
               {myRides.length === 0 ? (
-                <p className="text-xs text-[#607a75]">
+                <p className="text-xs text-[#52645F]">
                   Accepted and completed rides will appear here.
                 </p>
               ) : (
@@ -1799,7 +1885,7 @@ export default function DriverDashboardPage() {
                     .map((ride) => (
                     <div
                       key={ride.id}
-                      className="rounded-xl border border-[#e3eee9] p-3 text-xs"
+                      className="rounded-xl border border-[#E2EAEC] p-3 text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-bold">
@@ -1813,10 +1899,10 @@ export default function DriverDashboardPage() {
                           {getStatusLabel(ride.status)}
                         </span>
                       </div>
-                      <p className="mt-1 truncate text-[#52716c]">
+                      <p className="mt-1 truncate text-[#52645F]">
                         To: {ride.destination_address}
                       </p>
-                      <p className="mt-1 font-bold text-[#078879]">
+                      <p className="mt-1 font-bold text-[#1B554B]">
                         {formatCurrencyPkr(
                           ride.final_fare ?? ride.estimated_fare
                         )}
@@ -1835,6 +1921,7 @@ export default function DriverDashboardPage() {
           </section>
         </div>
       </div>
+      </main>
     </div>
   );
 }

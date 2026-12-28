@@ -60,7 +60,7 @@ function createPinIcon(
 }
 
 function createDriverIcon(isFemale: boolean) {
-  const accent = isFemale ? "#078879" : "#d97706";
+  const accent = isFemale ? "#1B554B" : "#d97706";
   const ring = isFemale ? "rgba(7,136,121,0.25)" : "rgba(217,119,6,0.25)";
   return L.divIcon({
     className: "trustgo-driver-icon",
@@ -122,7 +122,7 @@ function buildPlacePopup(
 function buildDriverPopup(driver: NearbyDriver, isFemale: boolean) {
   const wrap = makeEl(
     "div",
-    "min-w-[180px] space-y-1.5 text-xs text-[#183b38]"
+    "min-w-[180px] space-y-1.5 text-xs text-[#010202]"
   );
 
   const header = makeEl("div", "flex items-center justify-between gap-2");
@@ -131,7 +131,7 @@ function buildDriverPopup(driver: NearbyDriver, isFemale: boolean) {
     header.append(
       makeEl(
         "span",
-        "rounded-full bg-[#e0f2eb] px-2 py-0.5 text-[10px] font-semibold text-[#078879]",
+        "rounded-full bg-[#E7F7F2] px-2 py-0.5 text-[10px] font-semibold text-[#1B554B]",
         "Female"
       )
     );
@@ -159,7 +159,7 @@ function buildDriverPopup(driver: NearbyDriver, isFemale: boolean) {
   wrap.append(
     makeEl(
       "p",
-      "font-semibold text-[#078879]",
+      "font-semibold text-[#1B554B]",
       `Estimated distance: ${driver.distance_km.toFixed(2)} km away`
     ),
     makeEl(
@@ -288,8 +288,8 @@ export default function PassengerMap({
 
     L.circle([driverSearchCenter.lat, driverSearchCenter.lng], {
       radius: searchRadiusKm * 1000,
-      color: "#078879",
-      fillColor: "#078879",
+      color: "#1B554B",
+      fillColor: "#1B554B",
       fillOpacity: 0.05,
       weight: 1.5,
       dashArray: "6 6",
@@ -308,13 +308,13 @@ export default function PassengerMap({
     }
 
     L.marker([pickup.lat, pickup.lng], {
-      icon: createPinIcon("P", "#078879", "rgba(7,136,121,0.25)", 34),
+      icon: createPinIcon("P", "#1B554B", "rgba(7,136,121,0.25)", 34),
     })
       .bindTooltip(`Pickup: ${pickup.name}`, {
         direction: "top",
         offset: [0, -14],
       })
-      .bindPopup(buildPlacePopup("Pickup Location", "font-bold text-[#078879]", pickup.name))
+      .bindPopup(buildPlacePopup("Pickup Location", "font-bold text-[#1B554B]", pickup.name))
       .addTo(layers);
 
     if (destination) {
@@ -349,7 +349,7 @@ export default function PassengerMap({
 
     if (routeCoordinates.length > 1) {
       L.polyline(routeCoordinates, {
-        color: "#078879",
+        color: "#1B554B",
         weight: 5,
         opacity: 0.9,
       }).addTo(layers);
