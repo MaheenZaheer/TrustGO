@@ -21,6 +21,9 @@ function loadTypeScript(relativePath, mocks = {}) {
   const loadedModule = { exports: {} };
   const localRequire = (specifier) => {
     if (Object.hasOwn(mocks, specifier)) return mocks[specifier];
+    if (specifier === "@/lib/api/rate-limit") {
+      return loadTypeScript("lib/api/rate-limit.ts", { "./response": response });
+    }
     return loadDependency(specifier);
   };
   new Function("require", "module", "exports", output)(
