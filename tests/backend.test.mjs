@@ -56,6 +56,9 @@ const validation = loadTypeScript("lib/api/validation.ts", {
   },
   "./response": response,
 });
+const routeMetrics = loadTypeScript("lib/route-metrics.ts", {
+  "@/lib/api/validation": validation,
+});
 const transitions = loadTypeScript("lib/api/ride-transitions.ts", {
   "@/lib/pricing": pricing,
 });
@@ -2310,6 +2313,7 @@ test("booking calculates fare from server fare rows and route distance", async (
       haversineDistanceKm: () => 8,
     },
     "@/lib/pricing": pricing,
+    "@/lib/route-metrics": routeMetrics,
     "@/lib/supabase/server": {
       createServiceRoleClient: () => bookingClient,
     },
@@ -2614,6 +2618,7 @@ test("booking and nearby APIs reject forged female/Women Driver requests from ma
     "@/lib/driver-eligibility": driverEligibility,
     "@/lib/geo": { haversineDistanceKm: () => 8 },
     "@/lib/pricing": pricing,
+    "@/lib/route-metrics": routeMetrics,
     "@/lib/supabase/server": {
       createServiceRoleClient: () => {
         throw new Error("A rejected booking must not create a service-role client.");
@@ -3812,6 +3817,7 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
     "@/lib/pricing": pricing,
     "@/lib/safety": safety,
     "@/lib/geo": geo,
+    "@/lib/route-metrics": routeMetrics,
     "@/lib/supabase/server": {
       createServiceRoleClient: () => sb,
     },
@@ -4337,4 +4343,94 @@ test("driver pending rides exclude mismatched vehicle categories and admin alert
   assert.equal(patchRes.body.data.alert.acknowledged, true);
   assert.equal("acknowledged" in updatePayloads[0].payload, false);
   assert.equal(auditCalls[0].action, "acknowledge_safety_alert");
+});
+
+test("passenger fare estimate uses configured rates and the server route provider", async () => {
+  const fareRows = [
+    ["Standard", 100, 35],
+    ["Women Driver", 100, 35],
+    ["Premium", 250, 60],
+    ["SUV", 500, 80],
+  ].map(([ride_category, base_fare, rate_per_km], index) => ({
+    ride_category,
+    ride_type: ride_category,
+    pricing_mode: "dynamic",
+    base_fare,
+    rate_per_km,
+    description: null,
+    sort_order: index + 1,
+    is_active: true,
+  }));
+  const supabase = {
+    from: () => {
+      const query = {
+        select: () => query,
+        eq: () => query,
+        then: (resolve, reject) =>
+          Promise.resolve({ data: fareRows, error: null }).then(resolve, reject),
+      };
+      return query;
+    },
+  };
+  const estimateRoute = loadTypeScript("app/api/rides/estimate/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({ supabase }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/geo": {
+      haversineDistanceKm: () => 2,
+    },
+    "@/lib/pricing": pricing,
+    "@/lib/route-metrics": loadTypeScript("lib/route-metrics.ts", {
+      "@/lib/api/validation": validation,
+    }),
+  });
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      code: "Ok",
+      routes: [{
+        distance: 5000,
+        duration: 600,
+        geometry: { coordinates: [[67, 24], [67.08, 24.08]] },
+      }],
+    }),
+  });
+  try {
+    const result = await estimateRoute.POST(new Request("https://trustgo.example/api/rides/estimate", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        pickup: { name: "Pickup", lat: 24, lng: 67 },
+        destination: { name: "Destination", lat: 24.08, lng: 67.08 },
+        rideCategory: "Standard",
+      }),
+    }));
+    assert.equal(result.status, 200);
+    assert.equal(result.body.data.estimate.fare.finalFare, 275);
+    assert.equal(result.body.data.estimate.fare.distanceKm, 5);
+    assert.equal(result.body.data.estimate.durationMinutes, 10);
+    assert.deepEqual(result.body.data.estimate.routeCoordinates, [[67, 24], [67.08, 24.08]]);
+    assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  } finally {
+    globalThis.fetch = previousFetch;
+  }
+});
+
+test("mobile ride booking has a database-enforced single active passenger booking", () => {
+  const migration = fs.readFileSync(
+    path.resolve(__dirname, "../supabase/migrations/015_one_active_ride_per_passenger.sql"),
+    "utf8"
+  );
+  assert.match(migration, /HAVING count\(\*\) > 1/i);
+  assert.match(migration, /CREATE UNIQUE INDEX IF NOT EXISTS idx_rides_one_active_per_passenger/i);
+  assert.match(migration, /'pending', 'accepted', 'ongoing'/i);
+  const bookingRoute = fs.readFileSync(
+    path.resolve(__dirname, "../app/api/rides/book/route.ts"),
+    "utf8"
+  );
+  assert.match(bookingRoute, /bookingError\?\.code === "23505"/);
+  assert.match(bookingRoute, /BOOKING_CONFLICT/);
 });

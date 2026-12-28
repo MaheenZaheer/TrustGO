@@ -14,99 +14,16 @@ import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
 import { resolvePassengerDriverPreference } from "@/lib/driver-eligibility";
 import { haversineDistanceKm } from "@/lib/geo";
 import {
+  computeAuthoritativeRouteMetrics,
+  type RouteMetrics,
+} from "@/lib/route-metrics";
+import {
   calculateFareBreakdown,
   findRideCategory,
   mergeFareConfigRows,
   type FareConfigRow,
 } from "@/lib/pricing";
 import type { RideRecord } from "@/lib/rides";
-
-type RouteMetrics = {
-  distanceKm: number;
-  durationMinutes: number;
-  routeCoordinates: Array<[number, number]>;
-};
-
-function isRouteCoordinates(value: unknown): value is Array<[number, number]> {
-  return (
-    Array.isArray(value) &&
-    value.length >= 2 &&
-    value.length <= 10_000 &&
-    value.every(
-      (coordinate) =>
-        Array.isArray(coordinate) &&
-        coordinate.length >= 2 &&
-        typeof coordinate[0] === "number" &&
-        Number.isFinite(coordinate[0]) &&
-        coordinate[0] >= -180 &&
-        coordinate[0] <= 180 &&
-        typeof coordinate[1] === "number" &&
-        Number.isFinite(coordinate[1]) &&
-        coordinate[1] >= -90 &&
-        coordinate[1] <= 90
-    )
-  );
-}
-
-async function computeAuthoritativeRouteMetrics(
-  pickupLat: number,
-  pickupLng: number,
-  destinationLat: number,
-  destinationLng: number
-): Promise<RouteMetrics> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
-
-  try {
-    const url =
-      `https://router.project-osrm.org/route/v1/driving/` +
-      `${pickupLng},${pickupLat};${destinationLng},${destinationLat}` +
-      "?overview=full&geometries=geojson";
-    const response = await fetch(url, {
-      signal: controller.signal,
-      cache: "no-store",
-    });
-    if (!response.ok) {
-      throw new Error(`Route provider returned HTTP ${response.status}.`);
-    }
-
-    const payload: unknown = await response.json();
-    if (
-      !isRecord(payload) ||
-      payload.code !== "Ok" ||
-      !Array.isArray(payload.routes)
-    ) {
-      throw new Error("Route provider returned an invalid route response.");
-    }
-
-    const route = payload.routes?.[0];
-    const geometry = isRecord(route) ? route.geometry : null;
-    if (
-      !isRecord(route) ||
-      typeof route.distance !== "number" ||
-      !Number.isFinite(route.distance) ||
-      route.distance <= 0 ||
-      typeof route.duration !== "number" ||
-      !Number.isFinite(route.duration) ||
-      route.duration <= 0 ||
-      !isRecord(geometry) ||
-      !isRouteCoordinates(geometry.coordinates)
-    ) {
-      throw new Error("Route provider returned invalid route metrics.");
-    }
-
-    const rawDistanceKm = route.distance / 1000;
-    const durationMinutes = Math.max(1, Math.ceil(route.duration / 60));
-
-    return {
-      distanceKm: rawDistanceKm,
-      durationMinutes,
-      routeCoordinates: geometry.coordinates,
-    };
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 export async function POST(request: NextRequest) {
   try {
@@ -276,6 +193,14 @@ export async function POST(request: NextRequest) {
       });
 
     if (bookingError || !booking) {
+      if (bookingError?.code === "23505") {
+        throw new ApiError(
+          "BOOKING_CONFLICT",
+          "You already have an active booking. Finish or cancel it before requesting another ride.",
+          409,
+          bookingError
+        );
+      }
       throw new ApiError(
         "BOOKING_FAILED",
         "We could not confirm your booking. Please try again.",
