@@ -251,6 +251,7 @@ export default function PassengerPage() {
     pinCode: string;
     verifiedAt: string | null;
   } | null>(null);
+  const [ridePinError, setRidePinError] = useState(false);
   const [shareUrl, setShareUrl] = useState("");
   const [shareRideId, setShareRideId] = useState("");
   const [shareExpiresAt, setShareExpiresAt] = useState("");
@@ -937,8 +938,13 @@ export default function PassengerPage() {
           }
         }
 
+        if (includePin && !cancelled) {
+          setRidePinError(false);
+        }
         if (cachedPin && !cancelled) {
           setRidePin(cachedPin);
+        } else if (includePin && !cancelled) {
+          setRidePin(null);
         }
 
         const shouldFetchPin =
@@ -973,7 +979,10 @@ export default function PassengerPage() {
               // Ignore storage quota errors
             }
           }
-          if (!cancelled) setRidePin(pinData);
+          if (!cancelled) {
+            setRidePin(pinData);
+            setRidePinError(false);
+          }
         }
         if (alertsRes.ok) {
           const alertData = await readApiResponse<{
@@ -989,6 +998,7 @@ export default function PassengerPage() {
         }
       } catch (loadError) {
         if (includePin && !cancelled) {
+          setRidePinError(true);
           setError(
             loadError instanceof Error
               ? loadError.message
@@ -1381,8 +1391,10 @@ export default function PassengerPage() {
         }
       }
       setRidePin(pinData);
+      setRidePinError(false);
       setMessage("A new 4-digit Ride PIN has been generated.");
     } catch (pinError) {
+      setRidePinError(true);
       setError(
         pinError instanceof Error
           ? pinError.message
@@ -1911,9 +1923,21 @@ export default function PassengerPage() {
                     </p>
                   </div>
                   <div className="text-right">
-                    <span className="font-mono text-2xl font-extrabold tracking-widest text-[#010202]">
-                      {ridePin ? ridePin.pinCode : "••••"}
-                    </span>
+                    {ridePin ? (
+                      <span className="font-mono text-2xl font-extrabold tracking-widest text-[#010202]">
+                        {ridePin.pinCode}
+                      </span>
+                    ) : ridePinError &&
+                      (activeRide.status === "pending" ||
+                        activeRide.status === "accepted") ? (
+                      <span className="text-xs font-semibold text-red-600">
+                        PIN unavailable
+                      </span>
+                    ) : (
+                      <span className="font-mono text-2xl font-extrabold tracking-widest text-[#010202]">
+                        ••••
+                      </span>
+                    )}
                     {ridePin?.verifiedAt ? (
                       <p className="text-[11px] font-semibold text-emerald-700">
                         Verified
