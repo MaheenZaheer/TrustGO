@@ -1,5 +1,6 @@
 import { requireAdmin } from "@/lib/api/auth";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
+import { isRecord, requireUuid } from "@/lib/api/validation";
 
 const RIDE_STATUSES = [
   "pending",
@@ -168,8 +169,30 @@ export async function GET(request: Request) {
       );
     }
 
+    const limitedRides = rides.slice(0, 100);
+    const limitedRideIds = limitedRides
+      .map((ride) => ride.id)
+      .filter((id): id is string => typeof id === "string");
+    const completionRequestsByRide = new Map<string, Record<string, unknown>>();
+    if (limitedRideIds.length > 0) {
+      const { data: completionRows, error: completionError } = await supabase
+        .schema("public")
+        .from("ride_completion_requests")
+        .select(
+          "ride_id, status, driver_distance_meters, requested_at, confirmed_at, dispute_reason, disputed_at, resolution_notes, resolved_at"
+        )
+        .in("ride_id", limitedRideIds);
+      if (!completionError && completionRows) {
+        for (const row of completionRows) {
+          if (typeof row.ride_id === "string") {
+            completionRequestsByRide.set(row.ride_id, row);
+          }
+        }
+      }
+    }
+
     return apiSuccess({
-      rides: rides.slice(0, 100).map((ride) => ({
+      rides: limitedRides.map((ride) => ({
         ...ride,
         passengerName:
           typeof ride.passenger_id === "string"
@@ -179,9 +202,59 @@ export async function GET(request: Request) {
           typeof ride.driver_id === "string"
             ? namesByUserId.get(ride.driver_id) ?? ""
             : "",
+        completionRequest:
+          typeof ride.id === "string"
+            ? completionRequestsByRide.get(ride.id) ?? null
+            : null,
       })),
     });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/admin/rides");
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const { supabase } = await requireAdmin(request);
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      throw new ApiError("INVALID_REQUEST", "Invalid request body.", 400);
+    }
+    if (!isRecord(body)) {
+      throw new ApiError("INVALID_REQUEST", "A valid ride resolution is required.", 400);
+    }
+
+    const rideId = requireUuid(body.rideId, "booking");
+    const decision = body.decision;
+    if (decision !== "complete" && decision !== "reject") {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        "Choose either complete or reject for completion resolution.",
+        400
+      );
+    }
+    const notes =
+      typeof body.notes === "string" ? body.notes.trim().slice(0, 500) : "";
+
+    const { data, error } = await supabase.rpc("admin_resolve_ride_completion", {
+      p_ride_id: rideId,
+      p_decision: decision,
+      p_notes: notes,
+    });
+
+    if (error) {
+      throw new ApiError(
+        "BOOKING_CONFLICT",
+        "Ride completion dispute could not be resolved.",
+        409,
+        error
+      );
+    }
+
+    return apiSuccess({ resolution: data });
+  } catch (error) {
+    return apiErrorResponse(error, "PATCH /api/admin/rides");
   }
 }

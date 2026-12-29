@@ -65,6 +65,8 @@ export type RideRecord = {
   additional_fare: number | null;
   estimated_fare: number | null;
   final_fare: number | null;
+  agreed_fare?: number | null;
+  fare_locked_at?: string | null;
   payment_method: PaymentMethod | string | null;
   payment_status: string | null;
   status: RideStatus | string;
@@ -130,3 +132,27 @@ export function formatCurrencyPkr(amount: number | string | null | undefined): s
     maximumFractionDigits: 2,
   })}`;
 }
+
+export function sanitizePhoneForDisplay(
+  phone: string | null | undefined
+): string | null {
+  if (typeof phone !== "string") return null;
+  const trimmed = phone.trim();
+  if (!trimmed || trimmed.includes("@")) return null;
+  return trimmed;
+}
+
+export type FareOfferRecord = {
+  id: string;
+  ride_id: string;
+  proposer_id: string;
+  proposer_role: "passenger" | "driver";
+  amount: number;
+  currency: string;
+  status: "pending" | "accepted" | "rejected" | "superseded" | "expired";
+  notes: string | null;
+  responded_by: string | null;
+  responded_at: string | null;
+  expires_at: string | null;
+  created_at: string;
+};

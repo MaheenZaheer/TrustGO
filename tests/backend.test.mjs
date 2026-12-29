@@ -542,6 +542,11 @@ test("notification API reads only the authenticated user's isolated inbox", asyn
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const result = await route.GET(new Request("https://trustgo.example/api/notifications"));
@@ -656,6 +661,11 @@ test("driver profile remains available when optional dashboard lookups fail", as
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const result = await route.GET();
@@ -2093,6 +2103,11 @@ test("a passenger cannot update a driver profile", async () => {
     "@/lib/api/driver": { requireDriver: authApi.requireDriver },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const result = await route.PUT(
@@ -3009,6 +3024,11 @@ test("SOS API validates an optional active ride and uses the persisted incident 
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const outsiderResult = await sosRoute.POST(
@@ -3619,6 +3639,11 @@ test("trusted contacts and live journey share APIs validate ownership and tokens
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const badContact = await contactsRoute.POST(
@@ -3674,6 +3699,11 @@ test("trusted contacts and live journey share APIs validate ownership and tokens
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const shareRes = await shareRoute.POST(
@@ -4312,6 +4342,11 @@ test("assigned driver location is private, passenger-scoped, and returned from t
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
 
   const result = await route.GET(
@@ -4408,6 +4443,11 @@ test("active ride tracking stores driver points and exposes only the assigned pa
     },
     "@/lib/api/response": response,
     "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
   });
   const sendLocation = (body = {}) =>
     monitorRoute.POST(
@@ -5154,4 +5194,323 @@ test("completion migration requires a recent server GPS point, passenger confirm
   assert.match(migration, /confirm_ride_completion/);
   assert.match(migration, /Passenger confirmation is required before ride completion/);
   assert.match(migration, /get_ride_driver_details/);
+});
+
+test("SOS route reports notificationDelivered and never rejects independent SOS as ride-participant-only", async () => {
+  const passengerId = "11111111-1111-4111-8111-111111111111";
+  const adminId = "99999999-9999-4999-8999-999999999999";
+  const incidentId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const insertedAdminNotifs = [];
+
+  const userSupabase = {
+    schema: () => ({
+      from: (table) => {
+        if (table === "sos_incidents") {
+          return {
+            insert: (payload) => ({
+              select: () => ({
+                single: async () => ({
+                  data: { id: incidentId, ...payload },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected user table: ${table}`);
+      },
+    }),
+  };
+
+  const serviceSupabase = {
+    schema: () => ({
+      from: (table) => {
+        if (table === "users") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: async () => ({ data: [{ id: adminId }], error: null }),
+                maybeSingle: async () => ({
+                  data: { full_name: "Test Passenger", role: "passenger" },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "user_notifications") {
+          return {
+            select: () => ({
+              eq: () => ({
+                contains: async () => ({ data: [], error: null }),
+              }),
+            }),
+            insert: async (rows) => {
+              insertedAdminNotifs.push(...rows);
+              return { error: null };
+            },
+          };
+        }
+        throw new Error(`Unexpected service table: ${table}`);
+      },
+    }),
+  };
+
+  const sosRoute = loadTypeScript("app/api/safety/sos/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase: userSupabase,
+        user: { id: passengerId },
+        profile: { id: passengerId, role: "passenger", is_active: true },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => serviceSupabase,
+    },
+  });
+
+  const res = await sosRoute.POST(
+    new Request("https://trustgo.example/api/safety/sos", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ notes: "Independent passenger SOS" }),
+    })
+  );
+
+  assert.equal(res.status, 201);
+  assert.equal(res.body.data.confirmed, true);
+  assert.equal(res.body.data.notificationDelivered, true);
+  assert.equal(insertedAdminNotifs.length, 1);
+  assert.equal(insertedAdminNotifs[0].user_id, adminId);
+  assert.equal(insertedAdminNotifs[0].ride_id, null);
+});
+
+test("driver details API sanitizes email-like phone numbers and never exposes email as phone", async () => {
+  const rideId = "33333333-3333-4333-8333-333333333333";
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const supabase = {
+    rpc: async () => ({
+      data: [
+        {
+          driver_id: driverId,
+          full_name: "Spam",
+          phone: "hellomahi651@gmail.com",
+          gender: "male",
+          vehicle_type: "Mini",
+          make: "Suzuki",
+          model: "Alto",
+          color: "White",
+          registration_number: "LEA-1234",
+        },
+      ],
+      error: null,
+    }),
+  };
+
+  const driverRoute = loadTypeScript("app/api/rides/driver/route.ts", {
+    "@/lib/api/passenger": {
+      requirePassenger: async () => ({ supabase }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/rides": loadTypeScript("lib/rides.ts", {
+      "./pricing": loadTypeScript("lib/pricing.ts"),
+    }),
+  });
+
+  const res = await driverRoute.GET(
+    new Request(`https://trustgo.example/api/rides/driver?rideId=${rideId}`)
+  );
+  assert.equal(res.status, 200);
+  assert.equal(res.body.data.driver.full_name, "Spam");
+  assert.equal(res.body.data.driver.phone, null);
+});
+
+test("fare negotiation API supports GET, POST, and PATCH via atomic RPCs", async () => {
+  const rideId = "33333333-3333-4333-8333-333333333333";
+  const offerId = "44444444-4444-4444-8444-444444444444";
+  const passengerId = "11111111-1111-4111-8111-111111111111";
+
+  const supabase = {
+    schema: () => ({
+      from: (table) => {
+        if (table === "rides") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({
+                  data: {
+                    id: rideId,
+                    passenger_id: passengerId,
+                    driver_id: null,
+                    status: "pending",
+                    estimated_fare: 350,
+                    final_fare: 350,
+                    agreed_fare: null,
+                    fare_locked_at: null,
+                  },
+                  error: null,
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "ride_fare_offers") {
+          return {
+            select: () => ({
+              eq: () => ({
+                order: () => ({
+                  limit: async () => ({
+                    data: [
+                      {
+                        id: offerId,
+                        ride_id: rideId,
+                        proposer_id: passengerId,
+                        proposer_role: "passenger",
+                        amount: 320,
+                        currency: "PKR",
+                        status: "pending",
+                      },
+                    ],
+                    error: null,
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+      rpc: async (fn, args) => {
+        if (fn === "propose_ride_fare_offer") {
+          return { data: { id: offerId, ride_id: args.p_ride_id, amount: args.p_amount, status: "pending" }, error: null };
+        }
+        if (fn === "respond_ride_fare_offer") {
+          return { data: { offer: { id: args.p_offer_id, status: args.p_decision }, agreed_fare: 320 }, error: null };
+        }
+        throw new Error(`Unexpected RPC: ${fn}`);
+      },
+    }),
+  };
+
+  const fareOffersRoute = loadTypeScript("app/api/rides/fare-offers/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase,
+        user: { id: passengerId },
+        profile: { id: passengerId, role: "passenger", is_active: true },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+    "@/lib/supabase/server": {
+      createServiceRoleClient: () => {
+        throw new Error("not configured");
+      },
+    },
+  });
+
+  const getRes = await fareOffersRoute.GET(
+    new Request(`https://trustgo.example/api/rides/fare-offers?rideId=${rideId}`)
+  );
+  assert.equal(getRes.status, 200);
+  assert.equal(getRes.body.data.offers.length, 1);
+
+  const postRes = await fareOffersRoute.POST(
+    new Request("https://trustgo.example/api/rides/fare-offers", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, amount: 320 }),
+    })
+  );
+  assert.equal(postRes.status, 201);
+  assert.equal(postRes.body.data.offer.amount, 320);
+
+  const patchRes = await fareOffersRoute.PATCH(
+    new Request("https://trustgo.example/api/rides/fare-offers", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ offerId, decision: "accepted" }),
+    })
+  );
+  assert.equal(patchRes.status, 200);
+  assert.equal(patchRes.body.data.result.agreed_fare, 320);
+});
+
+test("consolidated repair SQL enforces PIN verification on completion, adds dispute/admin resolution, repairs SOS, and creates fare negotiation", () => {
+  const migration = fs.readFileSync(
+    path.resolve(__dirname, "../supabase/repair/trustgo_complete_database_repair.sql"),
+    "utf8"
+  );
+  assert.match(migration, /BEGIN;/);
+  assert.match(migration, /COMMIT;/);
+  assert.match(migration, /ride_pins/);
+  assert.match(migration, /deliver_sos_incident/);
+  assert.match(migration, /dispute_ride_completion/);
+  assert.match(migration, /admin_resolve_ride_completion/);
+  assert.match(migration, /ride_fare_offers/);
+  assert.match(migration, /propose_ride_fare_offer/);
+  assert.match(migration, /respond_ride_fare_offer/);
+  assert.match(migration, /u\.phone LIKE '%@%'/);
+});
+
+test("completion dispute API and admin resolution API enforce roles and call RPCs", async () => {
+  const rideId = "33333333-3333-4333-8333-333333333333";
+  const driverId = "22222222-2222-4222-8222-222222222222";
+  const adminId = "99999999-9999-4999-8999-999999999999";
+
+  const disputeRoute = loadTypeScript("app/api/rides/completion-dispute/route.ts", {
+    "@/lib/api/auth": {
+      requireAuthenticatedUser: async () => ({
+        supabase: {
+          rpc: async (fn, args) => {
+            assert.equal(fn, "dispute_ride_completion");
+            return { data: { ride_id: args.p_ride_id, status: "disputed" }, error: null };
+          },
+        },
+        user: { id: driverId },
+        profile: { id: driverId, role: "driver", is_active: true },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const disputeRes = await disputeRoute.POST(
+    new Request("https://trustgo.example/api/rides/completion-dispute", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, reason: "Passenger phone off" }),
+    })
+  );
+  assert.equal(disputeRes.status, 200);
+  assert.equal(disputeRes.body.data.dispute.status, "disputed");
+
+  const adminRidesRoute = loadTypeScript("app/api/admin/rides/route.ts", {
+    "@/lib/api/auth": {
+      requireAdmin: async () => ({
+        supabase: {
+          rpc: async (fn, args) => {
+            assert.equal(fn, "admin_resolve_ride_completion");
+            return { data: { ride_id: args.p_ride_id, decision: args.p_decision }, error: null };
+          },
+        },
+        user: { id: adminId },
+      }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/api/validation": validation,
+  });
+
+  const resolveRes = await adminRidesRoute.PATCH(
+    new Request("https://trustgo.example/api/admin/rides", {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId, decision: "complete", notes: "Verified GPS" }),
+    })
+  );
+  assert.equal(resolveRes.status, 200);
+  assert.equal(resolveRes.body.data.resolution.decision, "complete");
 });
