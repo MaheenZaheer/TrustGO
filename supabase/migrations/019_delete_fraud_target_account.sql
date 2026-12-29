@@ -408,8 +408,6 @@ BEGIN
   SET acknowledged_by = NULL WHERE acknowledged_by = p_user_id;
   UPDATE public.sos_incidents
   SET acknowledged_by = NULL WHERE acknowledged_by = p_user_id;
-  UPDATE public.sos_incidents
-  SET resolved_by = NULL WHERE resolved_by = p_user_id;
   UPDATE public.ride_emergencies
   SET resolved_by = NULL WHERE resolved_by = p_user_id;
   -- Delete rows owned by the target user.
