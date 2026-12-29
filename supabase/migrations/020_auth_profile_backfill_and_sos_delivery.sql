@@ -1,0 +1,5 @@
+-- Superseded after the live Supabase schema audit.
+-- Do not place DDL here or rerun the former version of migration 020.
+-- Migration 021_sos_and_user_notification_reconciliation.sql is the safe,
+-- idempotent forward repair for databases where this migration failed or ran
+-- partially. It also carries the profile backfill and notification delivery.

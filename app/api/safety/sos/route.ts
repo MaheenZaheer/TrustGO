@@ -34,37 +34,34 @@ export async function POST(request: Request) {
       throw new ApiError("INVALID_REQUEST", "Valid SOS details are required.", 400);
     }
 
-    const rideId = requireUuid(body.rideId, "booking");
-    const { lat, lng } = requireCoordinatePair(body.lat, body.lng, "SOS");
+    const rideId =
+      body.rideId === undefined || body.rideId === null || body.rideId === ""
+        ? null
+        : requireUuid(body.rideId, "booking");
+    const hasLat = body.lat !== undefined && body.lat !== null;
+    const hasLng = body.lng !== undefined && body.lng !== null;
+    if (hasLat !== hasLng) {
+      throw new ApiError("INVALID_REQUEST", "Both SOS coordinates are required when location is available.", 400);
+    }
+    const coordinates = hasLat
+      ? requireCoordinatePair(body.lat, body.lng, "SOS")
+      : { lat: null, lng: null };
     const notes = typeof body.notes === "string" ? body.notes.trim().slice(0, 1000) : "";
 
-    const { data: ride, error: rideError } = await supabase
-      .schema("public")
-      .from("rides")
-      .select("id, passenger_id, driver_id, status")
-      .eq("id", rideId)
-      .maybeSingle();
+    if (rideId) {
+      const { data: ride, error: rideError } = await supabase
+        .schema("public")
+        .from("rides")
+        .select("id, passenger_id, driver_id")
+        .eq("id", rideId)
+        .maybeSingle();
 
-    if (rideError) {
-      throw new ApiError(
-        "INTERNAL_ERROR",
-        "Your active ride could not be verified.",
-        500,
-        rideError
-      );
-    }
-    if (
-      !ride ||
-      (ride.passenger_id !== user.id && ride.driver_id !== user.id)
-    ) {
-      throw new ApiError("BOOKING_NOT_FOUND", "Active ride not found.", 404);
-    }
-    if (!["pending", "accepted", "ongoing"].includes(ride.status)) {
-      throw new ApiError(
-        "BOOKING_CONFLICT",
-        "SOS can only be triggered during an active ride.",
-        409
-      );
+      if (rideError) {
+        throw new ApiError("INTERNAL_ERROR", "Your ride could not be verified.", 500, rideError);
+      }
+      if (!ride || (ride.passenger_id !== user.id && ride.driver_id !== user.id)) {
+        throw new ApiError("BOOKING_NOT_FOUND", "Ride not found.", 404);
+      }
     }
 
     const { data: incident, error: incidentError } = await supabase
@@ -72,14 +69,15 @@ export async function POST(request: Request) {
       .from("sos_incidents")
       .insert({
         ride_id: rideId,
-        user_id: user.id,
-        triggered_by: user.id,
-        trigger_role: profile.role,
-        latitude: lat,
-        longitude: lng,
-        details: notes,
+        reporter_id: user.id,
+        latitude: coordinates.lat,
+        longitude: coordinates.lng,
+        message: notes,
+        status: "active",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
       })
-      .select("id, ride_id, trigger_role, latitude, longitude, status, created_at")
+      .select("id, ride_id, reporter_id, latitude, longitude, message, status, created_at")
       .single();
 
     if (incidentError || !incident) {
@@ -91,42 +89,10 @@ export async function POST(request: Request) {
       );
     }
 
-    const { error: alertError } = await supabase
-      .schema("public")
-      .from("safety_alerts")
-      .insert({
-        ride_id: rideId,
-        user_id: user.id,
-        alert_type: "ride_sos",
-        severity: "critical",
-        details: notes || `SOS triggered by ${profile.role}`,
-      });
-
-    if (alertError) {
-      console.error("[POST /api/safety/sos] safety_alert insert failed:", alertError);
-    }
-
-    const { error: notifError } = await supabase
-      .schema("public")
-      .from("notifications")
-      .insert({
-        user_id: user.id,
-        ride_id: rideId,
-        type: "sos",
-        title: "SOS Alert Recorded",
-        message:
-          "Your SOS incident has been recorded for TrustGO safety administrators. If you are in immediate danger, call local emergency services.",
-      });
-
-    if (notifError) {
-      console.error("[POST /api/safety/sos] notification insert failed:", notifError);
-    }
-
     return apiPrivateSuccess(
       {
         incident,
         confirmed: true,
-        notificationDelivered: !notifError,
       },
       201
     );

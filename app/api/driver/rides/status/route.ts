@@ -42,6 +42,14 @@ export async function PATCH(request: Request) {
     }
     const nextStatus = body.status as DriverRideStatus;
 
+    if (nextStatus === "completed") {
+      throw new ApiError(
+        "BOOKING_CONFLICT",
+        "Drivers must request destination completion and wait for passenger confirmation.",
+        409
+      );
+    }
+
     const { data: current, error: lookupError } = await supabase
       .from("rides")
       .select("id, status")
@@ -142,22 +150,16 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const notifTitle =
-      nextStatus === "ongoing"
-        ? "Ride Started"
-        : nextStatus === "completed"
-          ? "Ride Completed"
-          : "Ride Cancelled by Driver";
-    const notifMessage =
-      nextStatus === "ongoing"
-        ? "Your Ride PIN was verified and your journey is now in progress."
-        : nextStatus === "completed"
-          ? "Your TrustGO journey has been marked as completed."
-          : "Your driver cancelled the ride. You can book another ride anytime.";
+    const notifTitle = nextStatus === "ongoing"
+      ? "Ride Started"
+      : "Ride Cancelled by Driver";
+    const notifMessage = nextStatus === "ongoing"
+      ? "Your Ride PIN was verified and your journey is now in progress."
+      : "Your driver cancelled the ride. You can book another ride anytime.";
 
     const { error: notifError } = await supabase
       .schema("public")
-      .from("notifications")
+      .from("user_notifications")
       .insert({
         user_id: data.passenger_id,
         ride_id: data.id,

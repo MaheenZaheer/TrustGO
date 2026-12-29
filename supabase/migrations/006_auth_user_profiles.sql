@@ -1,6 +1,6 @@
 -- Create a public profile for every new Supabase Auth account.
--- The role is limited to the two public signup roles; admin is never accepted
--- from user metadata.
+-- Public signup metadata is editable by the user and is never an authority for
+-- privileged roles. Driver/admin access must come from trusted app_metadata.
 CREATE OR REPLACE FUNCTION public.create_profile_for_auth_user()
 RETURNS trigger
 LANGUAGE plpgsql
@@ -11,7 +11,8 @@ DECLARE
   v_role text;
 BEGIN
   v_role := CASE
-    WHEN NEW.raw_user_meta_data ->> 'role' = 'driver' THEN 'driver'
+    WHEN NEW.raw_app_meta_data ->> 'role' IN ('admin', 'driver')
+      THEN NEW.raw_app_meta_data ->> 'role'
     ELSE 'passenger'
   END;
 
@@ -29,17 +30,12 @@ BEGIN
       ),
       'phone', COALESCE(NEW.raw_user_meta_data ->> 'phone', ''),
       'role', v_role,
-      'is_active', true
+      'is_active', true,
+      'created_at', now(),
+      'updated_at', now()
     )
   ) AS profile
-  ON CONFLICT (id) DO UPDATE SET
-    email = COALESCE(NULLIF(public.users.email, ''), EXCLUDED.email),
-    full_name = COALESCE(NULLIF(public.users.full_name, ''), EXCLUDED.full_name),
-    phone = COALESCE(NULLIF(public.users.phone, ''), EXCLUDED.phone),
-    role = CASE
-      WHEN public.users.role::text = 'admin' THEN public.users.role
-      ELSE EXCLUDED.role
-    END;
+  ON CONFLICT (id) DO NOTHING;
 
   RETURN NEW;
 END;

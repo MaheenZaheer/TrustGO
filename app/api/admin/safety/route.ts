@@ -31,7 +31,7 @@ export async function GET(request: Request) {
     let incidentsQuery = db
       .from("sos_incidents")
       .select(
-        "id, ride_id, triggered_by, trigger_role, latitude, longitude, details, status, acknowledged_by, acknowledged_at, resolved_at, created_at"
+        "id, ride_id, reporter_id, latitude, longitude, message, status, acknowledged_by, acknowledged_at, resolved_at, created_at"
       )
       .order("created_at", { ascending: false })
       .limit(100);
@@ -45,7 +45,7 @@ export async function GET(request: Request) {
       db
         .from("safety_alerts")
         .select(
-          "id, ride_id, user_id, alert_type, severity, details, acknowledged_by, acknowledged_at, created_at"
+        "id, ride_id, user_id, alert_type, severity, title, message, metadata, acknowledged_at, created_at"
         )
         .order("created_at", { ascending: false })
         .limit(100),
@@ -64,10 +64,12 @@ export async function GET(request: Request) {
     const alerts = (alertsResult.data ?? []) as Array<{
       id: string;
       ride_id: string;
+      user_id: string | null;
       alert_type: string;
       severity: string;
-      details: unknown;
-      acknowledged_by: string | null;
+      title: string;
+      message: string | null;
+      metadata: Record<string, unknown>;
       acknowledged_at: string | null;
       created_at: string;
     }>;
@@ -220,7 +222,7 @@ export async function GET(request: Request) {
       if (missingRideIds.length > 0) {
         const { data: pointRows } = await db
           .from("ride_location_points")
-          .select("ride_id, latitude, longitude, created_at")
+        .select("ride_id, latitude, longitude, created_at")
           .in("ride_id", missingRideIds)
           .order("created_at", { ascending: false });
         for (const row of pointRows ?? []) {
@@ -242,32 +244,59 @@ export async function GET(request: Request) {
     const userIds = [
       ...new Set(
         incidents
-          .map((item) => item.triggered_by)
+          .map((item) => item.reporter_id)
           .filter((id): id is string => typeof id === "string")
       ),
     ];
-    let usersById = new Map<string, { full_name: string | null; phone: string | null }>();
+  let usersById = new Map<string, { full_name: string | null; phone: string | null; role: string | null }>();
     if (userIds.length > 0) {
       const { data: users } = await db
         .from("users")
-        .select("id, full_name, phone")
+        .select("id, full_name, phone, role")
         .in("id", userIds);
       usersById = new Map(
-        (users ?? []).map((u) => [u.id, { full_name: u.full_name, phone: u.phone }])
+        (users ?? []).map((u) => [u.id, { full_name: u.full_name, phone: u.phone, role: u.role }])
       );
+    }
+
+    const incidentIds = incidents.map((incident) => incident.id);
+    const resolutionNotesByIncident = new Map<string, string>();
+    if (incidentIds.length > 0) {
+      const { data: resolutionLogs } = await db
+        .from("admin_audit_logs")
+        .select("target_id, details, created_at")
+        .eq("action", "sos_resolved")
+        .in("target_id", incidentIds)
+        .order("created_at", { ascending: false });
+      for (const entry of resolutionLogs ?? []) {
+        const notes =
+          entry.details && typeof entry.details === "object"
+            ? (entry.details as Record<string, unknown>).resolutionNotes
+            : null;
+        if (
+          typeof entry.target_id === "string" &&
+          typeof notes === "string" &&
+          notes.trim() &&
+          !resolutionNotesByIncident.has(entry.target_id)
+        ) {
+          resolutionNotesByIncident.set(entry.target_id, notes);
+        }
+      }
     }
 
     return apiPrivateSuccess({
       incidents: incidents.map((item) => ({
         ...item,
-        notes: item.details ?? null,
-        resolution_notes: null,
-        triggeredByName: usersById.get(item.triggered_by)?.full_name ?? "Unknown",
-        triggeredByPhone: usersById.get(item.triggered_by)?.phone ?? "",
+        triggered_by: item.reporter_id,
+        trigger_role: usersById.get(item.reporter_id)?.role ?? "unknown",
+        notes: item.message ?? null,
+        resolution_notes: resolutionNotesByIncident.get(item.id) ?? null,
+        triggeredByName: usersById.get(item.reporter_id)?.full_name ?? "Unknown",
+        triggeredByPhone: usersById.get(item.reporter_id)?.phone ?? "",
       })),
       alerts: alerts.map((item) => ({
         ...item,
-        details: formatSafetyAlertDetails(item.details),
+        details: formatSafetyAlertDetails(item.metadata ?? item.message ?? item.title),
         acknowledged: item.acknowledged_at !== null,
         latitude: locationByRide.get(item.ride_id)?.latitude ?? null,
         longitude: locationByRide.get(item.ride_id)?.longitude ?? null,
@@ -299,11 +328,10 @@ export async function PATCH(request: Request) {
         .schema("public")
         .from("safety_alerts")
         .update({
-          acknowledged_by: user.id,
           acknowledged_at: new Date().toISOString(),
         })
         .eq("id", alertId)
-        .select("id, acknowledged_by, acknowledged_at")
+        .select("id, acknowledged_at")
         .maybeSingle();
 
       if (error) {
@@ -351,20 +379,22 @@ export async function PATCH(request: Request) {
             status: "acknowledged",
             acknowledged_by: user.id,
             acknowledged_at: now,
+            updated_at: now,
           }
-        : {
-            status: "resolved",
-            acknowledged_by: user.id,
-            acknowledged_at: now,
-            resolved_at: now,
-          };
+      : {
+          status: "resolved",
+          acknowledged_by: user.id,
+          acknowledged_at: now,
+          resolved_at: now,
+          updated_at: now,
+        };
 
     const { data, error } = await supabase
       .schema("public")
       .from("sos_incidents")
       .update(updatePayload)
       .eq("id", incidentId)
-      .select("id, status, acknowledged_by, acknowledged_at, resolved_at, details")
+      .select("id, ride_id, reporter_id, latitude, longitude, message, status, acknowledged_by, acknowledged_at, resolved_at, created_at")
       .maybeSingle();
 
     if (error) {
@@ -391,8 +421,10 @@ export async function PATCH(request: Request) {
     return apiPrivateSuccess({
       incident: {
         ...data,
-        notes: data.details ?? null,
-        resolution_notes: null,
+        triggered_by: data.reporter_id,
+        trigger_role: "unknown",
+        notes: data.message ?? null,
+        resolution_notes: resolutionNotes || null,
       },
     });
   } catch (error) {

@@ -8,6 +8,7 @@ import {
 } from "@/lib/api/validation";
 import type { GeoPoint } from "@/lib/geo";
 import { evaluateJourneySafety } from "@/lib/safety";
+import { formatSafetyAlertDetails } from "@/lib/live-photo-verification";
 
 function readRouteCoordinates(value: unknown): GeoPoint[] | undefined {
   if (value === null || value === undefined) return undefined;
@@ -54,7 +55,7 @@ export async function GET(request: Request) {
     const { data, error } = await supabase
       .schema("public")
       .from("safety_alerts")
-      .select("id, alert_type, severity, details, acknowledged_by, acknowledged_at, created_at")
+      .select("id, alert_type, severity, title, message, metadata, acknowledged_at, created_at")
       .eq("ride_id", rideId)
       .order("created_at", { ascending: false })
       .limit(25);
@@ -72,12 +73,14 @@ export async function GET(request: Request) {
       id: string;
       alert_type: string;
       severity: string;
-      details: string;
-      acknowledged_by: string | null;
+      title: string;
+      message: string | null;
+      metadata: Record<string, unknown>;
       acknowledged_at: string | null;
       created_at: string;
     }>).map((row) => ({
       ...row,
+      details: formatSafetyAlertDetails(row.metadata ?? row.message ?? row.title),
       acknowledged: row.acknowledged_at !== null,
     }));
 
@@ -220,7 +223,7 @@ export async function POST(request: Request) {
     const createdAlerts: Array<{ alert_type: string; details: string }> = [];
 
     // safety_alerts has no acknowledged boolean. A null acknowledged_at is still open.
-    async function hasOpenAlert(alertType: "route_deviation" | "unexpected_stop") {
+    async function hasOpenAlert(alertType: "route_deviation" | "unusual_stop") {
       const { data: openAlert, error: openAlertError } = await supabase
         .schema("public")
         .from("safety_alerts")
@@ -252,11 +255,13 @@ export async function POST(request: Request) {
             user_id: user.id,
             alert_type: "route_deviation",
             severity: "warning",
-            details,
+            title: "Route Deviation Alert",
+            message: details,
+            metadata: { message: details, latitude: lat, longitude: lng },
           });
         if (!devErr) {
           createdAlerts.push({ alert_type: "route_deviation", details });
-          await supabase.schema("public").from("notifications").insert({
+          await supabase.schema("public").from("user_notifications").insert({
             user_id: ride.passenger_id,
             ride_id: rideId,
             type: "route_deviation",
@@ -268,7 +273,7 @@ export async function POST(request: Request) {
     }
 
     if (ride.status === "ongoing" && evaluation.isUnusualStop) {
-      if (!(await hasOpenAlert("unexpected_stop"))) {
+      if (!(await hasOpenAlert("unusual_stop"))) {
         const details = `Unusual stop detected: stationary for ${evaluation.stoppedMinutes} minutes.`;
         const { error: stopErr } = await supabase
           .schema("public")
@@ -276,13 +281,15 @@ export async function POST(request: Request) {
           .insert({
             ride_id: rideId,
             user_id: user.id,
-            alert_type: "unexpected_stop",
+            alert_type: "unusual_stop",
             severity: "warning",
-            details,
+            title: "Unusual Stop Alert",
+            message: details,
+            metadata: { message: details, latitude: lat, longitude: lng },
           });
         if (!stopErr) {
-          createdAlerts.push({ alert_type: "unexpected_stop", details });
-          await supabase.schema("public").from("notifications").insert({
+          createdAlerts.push({ alert_type: "unusual_stop", details });
+          await supabase.schema("public").from("user_notifications").insert({
             user_id: ride.passenger_id,
             ride_id: rideId,
             type: "unusual_stop",

@@ -7,7 +7,7 @@ export async function GET(request: Request) {
     const { supabase, user } = await requireAuthenticatedUser(request);
     const { data, error } = await supabase
       .schema("public")
-      .from("notifications")
+      .from("user_notifications")
       .select("id, ride_id, type, title, message, is_read, created_at")
       .eq("user_id", user.id)
       .order("created_at", { ascending: false })
@@ -44,7 +44,7 @@ export async function PATCH(request: Request) {
     if (body.markAllRead === true) {
       const { error } = await supabase
         .schema("public")
-        .from("notifications")
+        .from("user_notifications")
         .update({ is_read: true })
         .eq("user_id", user.id)
         .eq("is_read", false);
@@ -62,7 +62,7 @@ export async function PATCH(request: Request) {
     const notificationId = requireUuid(body.notificationId, "notification ID");
     const { data, error } = await supabase
       .schema("public")
-      .from("notifications")
+      .from("user_notifications")
       .update({ is_read: true })
       .eq("id", notificationId)
       .eq("user_id", user.id)

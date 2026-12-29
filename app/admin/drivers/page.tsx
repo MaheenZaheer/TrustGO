@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   DRIVER_DOCUMENT_LABELS,
@@ -10,6 +10,7 @@ import {
 import { PageHeading, PaginationControls } from "@/components/portal-ui";
 import { DocumentPreviewDialog } from "@/components/DocumentPreviewDialog";
 import { readApiResponse } from "@/lib/api/client";
+import { createClient } from "@/lib/supabase/client";
 
 type Vehicle = {
   id: string;
@@ -63,6 +64,7 @@ type ReviewNotification = {
 type StatusFilter = "all" | "pending" | "approved" | "rejected" | "unsubmitted";
 
 export default function AdminDriversPage() {
+  const supabase = useMemo(() => createClient(), []);
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [reviewNotifications, setReviewNotifications] = useState<ReviewNotification[]>([]);
   const [loading, setLoading] = useState(true);
@@ -92,20 +94,22 @@ export default function AdminDriversPage() {
     return result.data.drivers as Driver[];
   }, []);
 
+  const loadReviewNotifications = useCallback(async () => {
+    const response = await fetch("/api/notifications", { cache: "no-store" });
+    const result = await readApiResponse<{ notifications: ReviewNotification[] }>(response);
+    setReviewNotifications(
+      result.notifications.filter((item) => item.type === "driver_application_submitted")
+    );
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    void fetch("/api/notifications", { cache: "no-store" })
-      .then((response) => readApiResponse<{ notifications: ReviewNotification[] }>(response))
-      .then((result) => {
-        if (!cancelled) {
-          setReviewNotifications(
-            result.notifications.filter((item) => item.type === "driver_application_submitted")
-          );
-        }
-      })
+    const notificationTimer = window.setTimeout(() => {
+      void loadReviewNotifications()
       .catch(() => {
         if (!cancelled) setReviewNotifications([]);
       });
+    }, 0);
     void fetchDrivers()
       .then((loadedDrivers) => {
         if (!cancelled) setDrivers(loadedDrivers);
@@ -124,8 +128,41 @@ export default function AdminDriversPage() {
       });
     return () => {
       cancelled = true;
+      window.clearTimeout(notificationTimer);
     };
-  }, [fetchDrivers, refreshKey]);
+  }, [fetchDrivers, refreshKey, loadReviewNotifications]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let channel: ReturnType<typeof supabase.channel> | null = null;
+    async function subscribeForAdminNotifications() {
+      const { data: authData, error: authError } = await supabase.auth.getUser();
+      if (cancelled || authError || !authData.user) return;
+      const profileResponse = await fetch("/api/auth/me", { cache: "no-store" });
+      if (!profileResponse.ok) return;
+      const profileResult = await readApiResponse<{ profile: { role: string } }>(profileResponse);
+      if (cancelled || profileResult.profile.role !== "admin") return;
+
+      channel = supabase
+        .channel(`admin-user-notifications-${authData.user.id}`)
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "user_notifications",
+            filter: `user_id=eq.${authData.user.id}`,
+          },
+          () => void loadReviewNotifications()
+        )
+        .subscribe();
+    }
+    void subscribeForAdminNotifications().catch(() => {});
+    return () => {
+      cancelled = true;
+      if (channel) void supabase.removeChannel(channel);
+    };
+  }, [supabase, loadReviewNotifications]);
 
   async function openDocument(document: VerificationDocument) {
     setError("");

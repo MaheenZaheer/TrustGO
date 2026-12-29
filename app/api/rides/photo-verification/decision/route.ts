@@ -225,7 +225,7 @@ export async function POST(request: Request) {
       if (bothApproved) {
         await serviceClient
           .schema("public")
-          .from("notifications")
+          .from("user_notifications")
           .insert([
             {
               user_id: ride.passenger_id,
@@ -351,38 +351,13 @@ export async function POST(request: Request) {
 
     const { error: notifError } = await serviceClient
       .schema("public")
-      .from("notifications")
+      .from("user_notifications")
       .insert(notificationRows);
 
     if (notifError) {
       console.error(
         "[POST /api/rides/photo-verification/decision] notification insert failed:",
         notifError
-      );
-    }
-
-    // Attempt to record a critical safety_alerts row with JSONB details.
-    const { error: alertError } = await serviceClient
-      .schema("public")
-      .from("safety_alerts")
-      .insert({
-        ride_id: rideId,
-        user_id: user.id,
-        alert_type: "identity_fraud_report",
-        severity: "critical",
-        details: {
-          message: `Fraud report: ${reviewerRole} disapproved ${targetRole}'s live photo. ${reason}`,
-          reportedByRole: reviewerRole,
-          targetRole,
-          targetUserId,
-          reason,
-        },
-      });
-
-    if (alertError) {
-      console.error(
-        "[POST /api/rides/photo-verification/decision] safety_alert insert skipped:",
-        alertError
       );
     }
 

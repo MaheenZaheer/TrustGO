@@ -258,6 +258,8 @@ export default function PassengerPage() {
   const [sharingRide, setSharingRide] = useState(false);
   const [revokingShare, setRevokingShare] = useState(false);
   const [sosBusy, setSosBusy] = useState(false);
+  const [completionBusy, setCompletionBusy] = useState(false);
+  const [completionMessage, setCompletionMessage] = useState("");
   const [sosNotes, setSosNotes] = useState("");
   const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
   const [safetyAlerts, setSafetyAlerts] = useState<
@@ -878,7 +880,7 @@ export default function PassengerPage() {
         {
           event: "INSERT",
           schema: "public",
-          table: "notifications",
+          table: "user_notifications",
           filter: `user_id=eq.${userId}`,
         },
         () => {
@@ -1404,20 +1406,18 @@ export default function PassengerPage() {
   }
 
   async function handleTriggerSos() {
-    if (!activeRide) return;
     setError("");
     setSosConfirmedMessage("");
     setSosBusy(true);
     try {
-      const lat = currentLocation?.lat ?? activeRide.pickup_latitude;
-      const lng = currentLocation?.lng ?? activeRide.pickup_longitude;
       const response = await fetch("/api/safety/sos", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          rideId: activeRide.id,
-          lat,
-          lng,
+          ...(activeRide ? { rideId: activeRide.id } : {}),
+          ...(currentLocation
+            ? { lat: currentLocation.lat, lng: currentLocation.lng }
+            : {}),
           notes: sosNotes,
         }),
       });
@@ -1441,6 +1441,31 @@ export default function PassengerPage() {
       );
     } finally {
       setSosBusy(false);
+    }
+  }
+
+  async function handleConfirmRideCompletion() {
+    if (!activeRide?.id) return;
+    setCompletionBusy(true);
+    setCompletionMessage("");
+    try {
+      const response = await fetch("/api/rides/completion-confirmation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: activeRide.id }),
+      });
+      await readApiResponse<{ completion: unknown }>(response);
+      setCompletionMessage("Arrival confirmed. This ride is now complete.");
+      await loadPassengerRides();
+      await loadNotifications();
+    } catch (err) {
+      setCompletionMessage(
+        err instanceof Error
+          ? err.message
+          : "There is no pending arrival request for this ride."
+      );
+    } finally {
+      setCompletionBusy(false);
     }
   }
 
@@ -1746,6 +1771,22 @@ export default function PassengerPage() {
           </div>
         )}
 
+        <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-red-700">Emergency SOS</p>
+            <p className="mt-1 text-xs text-red-800">Available with or without an active ride. Location is included when available.</p>
+            {sosConfirmedMessage && <p role="status" className="mt-1 text-xs font-semibold text-red-800">{sosConfirmedMessage}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleTriggerSos()}
+            disabled={sosBusy}
+            className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-50"
+          >
+            {sosBusy ? "Sending SOS..." : "Send SOS"}
+          </button>
+        </section>
+
         {/* Active Ride Live Tracker */}
         {activeRide && (
           <section className="mb-6 rounded-2xl border border-[#B7E9DC] bg-white p-5 shadow-sm">
@@ -1907,6 +1948,28 @@ export default function PassengerPage() {
                     void loadNotifications();
                   }}
                 />
+              </div>
+            )}
+
+            {activeRide.status === "ongoing" && (
+              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <p className="text-sm font-bold text-emerald-900">Ride arrival confirmation</p>
+                <p className="mt-1 text-xs text-emerald-800">
+                  Confirm only after your driver has reached the destination and requested completion.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmRideCompletion()}
+                  disabled={completionBusy}
+                  className="mt-3 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  {completionBusy ? "Confirming..." : "Confirm arrival"}
+                </button>
+                {completionMessage && (
+                  <p role="status" className="mt-2 text-xs font-semibold text-emerald-900">
+                    {completionMessage}
+                  </p>
+                )}
               </div>
             )}
 
