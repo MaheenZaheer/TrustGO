@@ -9,25 +9,33 @@ INSERT INTO public.users (
   id, email, full_name, phone, role, gender, is_active, created_at, updated_at
 )
 SELECT
-  auth_user.id,
-  COALESCE(auth_user.email, ''),
-  COALESCE(
-    NULLIF(btrim(auth_user.raw_user_meta_data ->> 'full_name'), ''),
-    split_part(COALESCE(auth_user.email, ''), '@', 1)
-  ),
-  COALESCE(auth_user.raw_user_meta_data ->> 'phone', ''),
-  CASE
-    WHEN auth_user.raw_app_meta_data ->> 'role' IN ('admin', 'driver')
-      THEN auth_user.raw_app_meta_data ->> 'role'
-    ELSE 'passenger'
-  END,
-  NULLIF(auth_user.raw_user_meta_data ->> 'gender', ''),
-  true,
-  now(),
-  now()
+  profile.id, profile.email, profile.full_name, profile.phone,
+  profile.role, profile.gender, profile.is_active,
+  profile.created_at, profile.updated_at
 FROM auth.users AS auth_user
+CROSS JOIN LATERAL jsonb_populate_record(
+  NULL::public.users,
+  jsonb_build_object(
+    'id', auth_user.id,
+    'email', COALESCE(auth_user.email, ''),
+    'full_name', COALESCE(
+      NULLIF(btrim(auth_user.raw_user_meta_data ->> 'full_name'), ''),
+      split_part(COALESCE(auth_user.email, ''), '@', 1)
+    ),
+    'phone', COALESCE(auth_user.raw_user_meta_data ->> 'phone', ''),
+    'role', CASE
+      WHEN auth_user.raw_app_meta_data ->> 'role' IN ('admin', 'driver')
+        THEN auth_user.raw_app_meta_data ->> 'role'
+      ELSE 'passenger'
+    END,
+    'gender', NULLIF(auth_user.raw_user_meta_data ->> 'gender', ''),
+    'is_active', true,
+    'created_at', now(),
+    'updated_at', now()
+  )
+) AS profile
 WHERE NOT EXISTS (
-  SELECT 1 FROM public.users AS profile WHERE profile.id = auth_user.id
+  SELECT 1 FROM public.users AS existing WHERE existing.id = auth_user.id
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -184,6 +192,42 @@ CREATE POLICY "user_notifications_update_own"
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
+-- Ensure legacy sos_incidents schemas carry reporter_id and message columns
+-- expected by the policies, trigger, and API routes.
+ALTER TABLE public.sos_incidents
+  ADD COLUMN IF NOT EXISTS reporter_id uuid NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+  ADD COLUMN IF NOT EXISTS message text;
+
+ALTER TABLE public.sos_incidents
+  ALTER COLUMN ride_id DROP NOT NULL;
+
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'sos_incidents' AND column_name = 'triggered_by'
+  ) THEN
+    EXECUTE 'UPDATE public.sos_incidents SET reporter_id = triggered_by WHERE reporter_id IS NULL AND triggered_by IS NOT NULL';
+    EXECUTE 'ALTER TABLE public.sos_incidents ALTER COLUMN triggered_by DROP NOT NULL';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'sos_incidents' AND column_name = 'user_id'
+  ) THEN
+    EXECUTE 'UPDATE public.sos_incidents SET reporter_id = user_id WHERE reporter_id IS NULL AND user_id IS NOT NULL';
+    EXECUTE 'ALTER TABLE public.sos_incidents ALTER COLUMN user_id DROP NOT NULL';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'sos_incidents' AND column_name = 'details'
+  ) THEN
+    EXECUTE 'UPDATE public.sos_incidents SET message = details::text WHERE message IS NULL AND details IS NOT NULL';
+  END IF;
+END;
+$$;
+
 -- RLS stays participant/admin scoped. These policies use the actual legacy
 -- reporter_id column rather than the incompatible triggered_by column.
 ALTER TABLE public.sos_incidents ENABLE ROW LEVEL SECURITY;
@@ -275,6 +319,13 @@ CREATE POLICY "sos_incidents_restrict_update_admin"
   ON public.sos_incidents AS RESTRICTIVE FOR UPDATE TO authenticated
   USING (public.is_driver_verification_admin())
   WITH CHECK (public.is_driver_verification_admin());
+
+-- Ensure legacy safety_alerts schemas carry title, message, and metadata
+-- expected by deliver_sos_incident() and safety API routes.
+ALTER TABLE public.safety_alerts
+  ADD COLUMN IF NOT EXISTS title text NOT NULL DEFAULT 'Safety Alert',
+  ADD COLUMN IF NOT EXISTS message text,
+  ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE public.safety_alerts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.safety_alerts FROM PUBLIC, anon;
