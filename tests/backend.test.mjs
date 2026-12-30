@@ -5013,3 +5013,427 @@ test("driver status API maps live-photo trigger block cleanly to 409", async () 
   assert.equal(res.status, 409);
   assert.match(res.body.error.message, /live photo and approve each other/i);
 });
+
+test("rate limiter enforces sliding window, isolates keys, and sets Retry-After header", () => {
+  const rateLimit = loadTypeScript("lib/api/rate-limit.ts", {
+    "./response": response,
+  });
+  rateLimit.resetRateLimitsForTests();
+
+  const first = rateLimit.enforceRateLimit(
+    { key: "rides:book", identifier: "user-1", maxRequests: 2, windowMs: 10_000 },
+    1_000
+  );
+  assert.equal(first.remaining, 1);
+
+  const second = rateLimit.enforceRateLimit(
+    { key: "rides:book", identifier: "user-1", maxRequests: 2, windowMs: 10_000 },
+    2_000
+  );
+  assert.equal(second.remaining, 0);
+
+  // Separate user is isolated
+  const otherUser = rateLimit.enforceRateLimit(
+    { key: "rides:book", identifier: "user-2", maxRequests: 2, windowMs: 10_000 },
+    2_500
+  );
+  assert.equal(otherUser.remaining, 1);
+
+  // 3rd request for user-1 within window throws 429 with Retry-After
+  let caught;
+  try {
+    rateLimit.enforceRateLimit(
+      { key: "rides:book", identifier: "user-1", maxRequests: 2, windowMs: 10_000 },
+      3_000
+    );
+  } catch (error) {
+    caught = error;
+  }
+  assert.ok(caught instanceof response.ApiError);
+  assert.equal(caught.code, "RATE_LIMITED");
+  assert.equal(caught.status, 429);
+  assert.equal(caught.retryAfterSeconds, 8);
+
+  const httpResponse = response.apiErrorResponse(caught, "test-rate-limit");
+  assert.equal(httpResponse.status, 429);
+  assert.equal(httpResponse.headers.get("Retry-After"), "8");
+
+  // After the oldest request ages out of the window, requests succeed again
+  const afterWindow = rateLimit.enforceRateLimit(
+    { key: "rides:book", identifier: "user-1", maxRequests: 2, windowMs: 10_000 },
+    11_500
+  );
+  assert.equal(afterWindow.remaining, 0);
+
+  // Client IP extraction prefers first forwarded IP, then x-real-ip, then unknown
+  assert.equal(
+    rateLimit.getClientIp(
+      new Request("https://trustgo.example", {
+        headers: { "x-forwarded-for": "203.0.113.10, 10.0.0.1" },
+      })
+    ),
+    "203.0.113.10"
+  );
+  assert.equal(
+    rateLimit.getClientIp(
+      new Request("https://trustgo.example", {
+        headers: { "x-real-ip": "198.51.100.42" },
+      })
+    ),
+    "198.51.100.42"
+  );
+  assert.equal(
+    rateLimit.getClientIp(new Request("https://trustgo.example")),
+    "unknown"
+  );
+});
+
+test("POST /api/rides/pin regenerates a 4-digit PIN and maps lockout and verified conflicts", async () => {
+  const passengerId = "11111111-1111-4111-8111-111111111111";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+
+  function makePinRoute(rpcResult) {
+    const supabase = {
+      schema: () => supabase,
+      from: () => ({
+        select: () => ({
+          eq: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: { id: rideId, passenger_id: passengerId, status: "accepted" },
+                error: null,
+              }),
+            }),
+          }),
+        }),
+      }),
+      rpc: async (fn, args) => {
+        assert.equal(fn, "create_ride_pin");
+        assert.equal(args.p_ride_id, rideId);
+        assert.match(args.p_pin, /^[0-9]{4}$/);
+        return rpcResult;
+      },
+    };
+    return loadTypeScript("app/api/rides/pin/route.ts", {
+      "@/lib/api/passenger": {
+        requirePassenger: async () => ({ supabase, user: { id: passengerId } }),
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/safety": safety,
+    });
+  }
+
+  const okRoute = makePinRoute({ data: true, error: null });
+  const okRes = await okRoute.POST(
+    new Request("https://trustgo.example/api/rides/pin", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId }),
+    })
+  );
+  assert.equal(okRes.status, 200);
+  assert.match(okRes.body.data.pinCode, /^[0-9]{4}$/);
+  assert.equal(okRes.body.data.verifiedAt, null);
+
+  const lockedRoute = makePinRoute({ data: null, error: { code: "55P03" } });
+  const lockedRes = await lockedRoute.POST(
+    new Request("https://trustgo.example/api/rides/pin", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId }),
+    })
+  );
+  assert.equal(lockedRes.status, 429);
+  assert.match(lockedRes.body.error.message, /temporarily locked/i);
+
+  const verifiedRoute = makePinRoute({ data: null, error: { code: "55000" } });
+  const verifiedRes = await verifiedRoute.POST(
+    new Request("https://trustgo.example/api/rides/pin", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ rideId }),
+    })
+  );
+  assert.equal(verifiedRes.status, 409);
+  assert.match(verifiedRes.body.error.message, /already been verified/i);
+
+  const badBodyRes = await okRoute.POST(
+    new Request("https://trustgo.example/api/rides/pin", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{invalid-json",
+    })
+  );
+  assert.equal(badBodyRes.status, 400);
+});
+
+test("DELETE /api/admin/users/delete enforces admin, fraud-target, and audit rules", async () => {
+  const adminId = "11111111-1111-4111-8111-111111111111";
+  const targetId = "22222222-2222-4222-8222-222222222222";
+  const rideId = "33333333-3333-4333-8333-333333333333";
+
+  function makeDeleteRoute({
+    authError = null,
+    targetProfile = {
+      id: targetId,
+      full_name: "Reported User",
+      email: "fraud@example.test",
+      role: "passenger",
+    },
+    fraudReport = { ride_id: rideId, mismatch_reason: "Not female" },
+    rpcError = null,
+  } = {}) {
+    const auditEntries = [];
+    let rpcCalled = false;
+    const serviceClient = {
+      schema: () => serviceClient,
+      from: (table) => {
+        if (table === "users") {
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: async () => ({ data: targetProfile, error: null }),
+              }),
+            }),
+          };
+        }
+        if (table === "ride_photo_verifications") {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  limit: () => ({
+                    maybeSingle: async () => ({ data: fraudReport, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected table: ${table}`);
+      },
+      rpc: async (fn, args) => {
+        assert.equal(fn, "delete_fraud_target_account");
+        assert.equal(args.p_user_id, targetId);
+        rpcCalled = true;
+        return { data: null, error: rpcError };
+      },
+    };
+
+    const route = loadTypeScript("app/api/admin/users/delete/route.ts", {
+      "@/lib/api/auth": {
+        requireAdmin: async () => {
+          if (authError) throw authError;
+          return { supabase: {}, user: { id: adminId } };
+        },
+      },
+      "@/lib/api/audit": {
+        recordAdminAuditLog: async (_sb, actorId, action, targetType, id, details) => {
+          auditEntries.push({ actorId, action, targetType, id, details });
+        },
+      },
+      "@/lib/api/response": response,
+      "@/lib/api/validation": validation,
+      "@/lib/supabase/server": { createServiceRoleClient: () => serviceClient },
+    });
+    return { route, auditEntries, wasRpcCalled: () => rpcCalled };
+  }
+
+  // Non-admin rejected
+  const denied = makeDeleteRoute({
+    authError: new response.ApiError("ADMIN_REQUIRED", "Administrator access is required.", 403),
+  });
+  const deniedRes = await denied.route.DELETE(
+    new Request("https://trustgo.example/api/admin/users/delete", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: targetId }),
+    })
+  );
+  assert.equal(deniedRes.status, 403);
+  assert.equal(denied.wasRpcCalled(), false);
+
+  // Self-deletion blocked
+  const selfDelete = makeDeleteRoute();
+  const selfRes = await selfDelete.route.DELETE(
+    new Request("https://trustgo.example/api/admin/users/delete", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: adminId }),
+    })
+  );
+  assert.equal(selfRes.status, 403);
+  assert.equal(selfDelete.wasRpcCalled(), false);
+
+  // Admin target blocked
+  const adminTarget = makeDeleteRoute({
+    targetProfile: { id: targetId, full_name: "Other Admin", email: "a@t.co", role: "admin" },
+  });
+  const adminTargetRes = await adminTarget.route.DELETE(
+    new Request("https://trustgo.example/api/admin/users/delete", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: targetId }),
+    })
+  );
+  assert.equal(adminTargetRes.status, 400);
+  assert.equal(adminTarget.wasRpcCalled(), false);
+
+  // Non-fraud target blocked
+  const nonFraud = makeDeleteRoute({ fraudReport: null });
+  const nonFraudRes = await nonFraud.route.DELETE(
+    new Request("https://trustgo.example/api/admin/users/delete", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: targetId }),
+    })
+  );
+  assert.equal(nonFraudRes.status, 403);
+  assert.equal(nonFraud.wasRpcCalled(), false);
+
+  // Unexpected RPC failure returns safe generic message without raw SQL details
+  const rpcFail = makeDeleteRoute({
+    rpcError: { message: 'column "secret_internal" does not exist' },
+  });
+  const rpcFailRes = await rpcFail.route.DELETE(
+    new Request("https://trustgo.example/api/admin/users/delete", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: targetId }),
+    })
+  );
+  assert.equal(rpcFailRes.status, 500);
+  assert.doesNotMatch(rpcFailRes.body.error.message, /secret_internal/);
+  assert.equal(rpcFail.auditEntries.length, 0);
+
+  // Valid fraud target deletes cleanly and records audit log
+  const success = makeDeleteRoute();
+  const successRes = await success.route.DELETE(
+    new Request("https://trustgo.example/api/admin/users/delete", {
+      method: "DELETE",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ userId: targetId }),
+    })
+  );
+  assert.equal(successRes.status, 200);
+  assert.equal(successRes.body.data.deleted.userId, targetId);
+  assert.equal(success.wasRpcCalled(), true);
+  assert.equal(success.auditEntries.length, 1);
+  assert.equal(success.auditEntries[0].action, "delete_user_fraud");
+  assert.equal(success.auditEntries[0].targetType, "user");
+  assert.equal(success.auditEntries[0].id, targetId);
+});
+
+test("GET /api/driver/rides enforces authoritative driver_matches_ride_gender RPC per ride", async () => {
+  const driverId = "11111111-1111-4111-8111-111111111111";
+  const vehicleId = "22222222-2222-4222-8222-222222222222";
+  const allowedPassenger = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const blockedPassenger = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+  const makeQuery = (data) => {
+    const q = {
+      select: () => q,
+      eq: () => q,
+      is: () => q,
+      order: () => q,
+      limit: () => q,
+      maybeSingle: async () => ({ data, error: null }),
+      then: (resolve, reject) => Promise.resolve({ data, error: null }).then(resolve, reject),
+    };
+    return q;
+  };
+
+  const driverSupabase = {
+    schema: () => driverSupabase,
+    from: (table) => {
+      if (table === "users") {
+        return makeQuery({
+          gender: "female",
+          gender_verified: true,
+          accept_male_passengers: true,
+        });
+      }
+      if (table === "driver_verification_applications") {
+        return makeQuery({ vehicle_id: vehicleId });
+      }
+      if (table === "vehicles") {
+        return makeQuery({ id: vehicleId, vehicle_type: "Standard" });
+      }
+      if (table === "rides") {
+        return makeQuery([
+          {
+            id: "10000000-0000-4000-8000-000000000001",
+            passenger_id: allowedPassenger,
+            status: "pending",
+            ride_category: "Standard",
+            ride_type: "Standard",
+            driver_gender_preference: "male",
+          },
+          {
+            id: "10000000-0000-4000-8000-000000000002",
+            passenger_id: blockedPassenger,
+            status: "pending",
+            ride_category: "Standard",
+            ride_type: "Standard",
+            driver_gender_preference: "male",
+          },
+        ]);
+      }
+      if (table === "ride_driver_rejections") {
+        return makeQuery([]);
+      }
+      throw new Error(`Unexpected table: ${table}`);
+    },
+    rpc: async (fn, args) => {
+      if (fn === "get_driver_earnings_summary") {
+        return { data: [{ completed_rides: 0 }], error: null };
+      }
+      if (fn === "driver_matches_ride_gender") {
+        return {
+          data: args.p_passenger_id === allowedPassenger,
+          error: null,
+        };
+      }
+      throw new Error(`Unexpected RPC: ${fn}`);
+    },
+  };
+
+  const driverRidesRoute = loadTypeScript("app/api/driver/rides/route.ts", {
+    "@/lib/api/driver": {
+      requireDriver: async () => ({ supabase: driverSupabase, user: { id: driverId } }),
+    },
+    "@/lib/api/response": response,
+    "@/lib/driver-eligibility": driverEligibility,
+  });
+
+  const ridesRes = await driverRidesRoute.GET(
+    new Request("https://trustgo.example/api/driver/rides")
+  );
+  assert.equal(ridesRes.status, 200);
+  assert.deepEqual(
+    ridesRes.body.data.pendingRides.map((r) => r.passenger_id),
+    [allowedPassenger]
+  );
+});
+
+test("supabase-test layout calls notFound in production and renders in development", () => {
+  const originalEnv = process.env.NODE_ENV;
+  const layout = loadTypeScript("app/supabase-test/layout.tsx", {
+    "next/navigation": {
+      notFound: () => {
+        throw new Error("NEXT_NOT_FOUND");
+      },
+    },
+  });
+
+  try {
+    process.env.NODE_ENV = "production";
+    assert.throws(() => layout.default({ children: "test-ui" }), /NEXT_NOT_FOUND/);
+
+    process.env.NODE_ENV = "development";
+    assert.equal(layout.default({ children: "test-ui" }), "test-ui");
+  } finally {
+    process.env.NODE_ENV = originalEnv;
+  }
+});
