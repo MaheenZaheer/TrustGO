@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 
@@ -8,8 +9,11 @@ export default function SignupPage() {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [gender, setGender] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState("passenger");
+  const [showPassword, setShowPassword] = useState(false);
+  const [role, setRole] = useState<"passenger" | "driver">("passenger");
+  const [imageError, setImageError] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [loading, setLoading] = useState(false);
@@ -30,6 +34,7 @@ export default function SignupPage() {
           data: {
             full_name: fullName.trim(),
             phone: phone.trim(),
+            ...(gender ? { gender } : {}),
           },
         },
       });
@@ -42,14 +47,14 @@ export default function SignupPage() {
       if (data.session) {
         setSuccess(
           role === "driver"
-            ? "Your account has been created. Driver access must be enabled by a TrustGO administrator before you can use driver services."
-            : "Your account has been created successfully. You can now log in."
+            ? "Account created. Next step: an administrator enables driver access, then you complete vehicle & document verification in the Verification Centre."
+            : "Your passenger account is ready. You can now sign in to book a ride."
         );
       } else {
         setSuccess(
           role === "driver"
-            ? "Your account was created. Confirm your email, then contact a TrustGO administrator to enable driver access."
-            : "Your account request was successful. Please check your email and confirm your email address before logging in."
+            ? "Account created. Confirm your email first, then an administrator will enable driver access so you can complete document & vehicle verification."
+            : "Account created. Please check your email and confirm your address before signing in."
         );
       }
     } catch (err) {
@@ -65,95 +70,263 @@ export default function SignupPage() {
   }
 
   const inputClass =
-    "mt-2 w-full rounded-xl border border-[#D7E3E5] bg-white px-4 py-3 text-[#010202] placeholder:text-[#91a7a0] outline-none transition focus:border-[#1B554B] focus:ring-4 focus:ring-[#1B554B]/10";
+    "mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-teal-700 focus:ring-4 focus:ring-teal-700/10";
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#F7FAF9] px-4 py-8 text-[#010202]">
-      <div aria-hidden="true" className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full bg-[#DDF5EE] blur-3xl" />
-      <div aria-hidden="true" className="pointer-events-none absolute -bottom-24 -right-20 h-80 w-80 rounded-full bg-[#E7F7F2] blur-3xl" />
-
-      <div className="relative grid w-full max-w-6xl overflow-hidden rounded-[2rem] border border-white bg-white shadow-2xl shadow-[#164f44]/10 lg:grid-cols-[0.85fr_1fr]">
-        <aside className="relative hidden overflow-hidden bg-[#E7F7F2] p-10 lg:flex lg:flex-col lg:justify-between">
-          <div aria-hidden="true" className="absolute -right-16 -top-16 h-64 w-64 rounded-full border-[36px] border-white/40" />
-          <div aria-hidden="true" className="absolute -bottom-20 -left-12 h-72 w-72 rounded-full bg-[#bce4d8]" />
-          <div className="relative">
-            <Link href="/" className="inline-flex items-center gap-3">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[#1B554B] text-2xl text-white shadow-lg shadow-[#1B554B]/20">↗</span>
-              <span className="text-2xl font-extrabold tracking-tight">Trust<span className="text-[#1B554B]">GO</span></span>
-            </Link>
-            <p className="mt-12 text-sm font-bold uppercase tracking-[0.2em] text-[#1B554B]">The journey starts here</p>
-            <h2 className="mt-4 max-w-sm text-4xl font-extrabold leading-tight">Make room for journeys that feel <span className="text-[#1B554B]">more confident.</span></h2>
-            <p className="mt-5 max-w-sm leading-7 text-[#52645F]">Join a women-focused ride-hailing experience built around verification, choice, and thoughtful design.</p>
-          </div>
-
-          <div className="relative mt-10 rounded-3xl border border-white/80 bg-white/85 p-6 shadow-xl shadow-[#164f44]/5 backdrop-blur">
-            <div className="flex items-center gap-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-[#DDF5EE] text-3xl">🚘</div>
-              <div>
-                <p className="font-bold">Your journey, your way</p>
-                <p className="mt-1 text-sm leading-6 text-[#687A75]">Start with the details that help make your ride experience yours.</p>
-              </div>
-            </div>
-            <div className="mt-5 flex flex-wrap gap-2 text-xs font-semibold text-[#52645F]">
-              <span className="rounded-full bg-[#F1F8F7] px-3 py-2">Driver verification</span>
-              <span className="rounded-full bg-[#F1F8F7] px-3 py-2">Ride updates</span>
-              <span className="rounded-full bg-[#F1F8F7] px-3 py-2">Informed choices</span>
-            </div>
-          </div>
-        </aside>
-
-        <section className="p-6 sm:p-10 lg:p-12">
-          <Link href="/" className="inline-flex items-center gap-2 rounded-full text-sm font-semibold text-[#52645F] transition hover:text-[#1B554B]">
-            <span aria-hidden="true">←</span> Back to TrustGO
+    <main className="min-h-screen bg-[#F3F5F8] text-slate-900 lg:grid lg:grid-cols-[0.9fr_1.1fr]">
+      <aside className="relative hidden overflow-hidden bg-[#0B1220] lg:block">
+        {!imageError && (
+          <Image
+            src="/images/auth-driver.jpg"
+            alt="TrustGO driver onboarding"
+            fill
+            priority
+            unoptimized
+            onError={() => setImageError(true)}
+            className="object-cover opacity-75"
+          />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0B1220] via-[#0B1220]/50 to-[#0B1220]/20" />
+        <div className="absolute inset-0 flex flex-col justify-between p-12 text-white">
+          <Link href="/" className="inline-flex items-center gap-2.5">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500 text-xs font-black text-slate-950">
+              TG
+            </span>
+            <span className="text-xl font-extrabold tracking-tight">
+              Trust<span className="text-emerald-400">GO</span>
+            </span>
           </Link>
 
-          <h1 className="mt-8 text-3xl font-extrabold tracking-tight sm:text-4xl">Create your account</h1>
-          <p className="mt-3 leading-7 text-[#52645F]">A few details to get your TrustGO journey started.</p>
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-400">
+              {role === "driver" ? "Driver onboarding" : "Passenger signup"}
+            </p>
+            <h2 className="mt-3 max-w-sm text-3xl font-extrabold leading-tight">
+              {role === "driver"
+                ? "Join TrustGO as a verified driver partner."
+                : "Travel across Lahore with confidence and clarity."}
+            </h2>
 
-          <form onSubmit={handleSignup} className="mt-7 space-y-4">
-            <div>
-              <label htmlFor="fullName" className="text-sm font-semibold text-[#1B554B]">Full name</label>
-              <input id="fullName" type="text" value={fullName} onChange={(e) => setFullName(e.target.value)} required autoComplete="name" placeholder="Enter your full name" className={inputClass} />
+            {role === "driver" ? (
+              <ol className="mt-6 max-w-sm space-y-2.5 text-xs text-slate-200">
+                <li className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 backdrop-blur-sm">
+                  <strong className="text-white">Step 1:</strong> Create your account and confirm email
+                </li>
+                <li className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 backdrop-blur-sm">
+                  <strong className="text-white">Step 2:</strong> Add vehicle details &amp; upload CNIC / licence
+                </li>
+                <li className="rounded-xl border border-white/15 bg-white/10 px-4 py-2.5 backdrop-blur-sm">
+                  <strong className="text-white">Step 3:</strong> Administrator approves your verification
+                </li>
+              </ol>
+            ) : (
+              <p className="mt-3 max-w-sm text-sm leading-6 text-slate-200">
+                Compare Standard, Premium, and SUV rides, negotiate fares fairly,
+                and ride with verified drivers.
+              </p>
+            )}
+          </div>
+        </div>
+      </aside>
+
+      <section className="flex flex-col justify-center px-6 py-8 sm:px-10 lg:px-16 lg:py-10">
+        <div className="mb-6 flex items-center justify-between lg:hidden">
+          <Link href="/" className="inline-flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#0B1220] text-xs font-black text-emerald-400">
+              TG
+            </span>
+            <span className="text-lg font-extrabold tracking-tight">
+              Trust<span className="text-teal-700">GO</span>
+            </span>
+          </Link>
+          <Link href="/" className="text-xs font-semibold text-slate-600 hover:text-teal-700">
+            Back to home
+          </Link>
+        </div>
+
+        <div className="mx-auto w-full max-w-lg">
+          <div className="hidden justify-end lg:mb-4 lg:flex">
+            <Link href="/" className="text-xs font-semibold text-slate-600 hover:text-teal-700">
+              Back to home
+            </Link>
+          </div>
+
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-700">
+            Get started
+          </p>
+          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-slate-950">
+            Create your account
+          </h1>
+          <p className="mt-1.5 text-sm text-slate-600">
+            Choose how you want to use TrustGO.
+          </p>
+
+          <div className="mt-6 grid grid-cols-2 gap-3" role="radiogroup" aria-label="Account type">
+            {(
+              [
+                {
+                  id: "passenger",
+                  title: "Passenger",
+                  desc: "Book & track rides",
+                },
+                {
+                  id: "driver",
+                  title: "Driver",
+                  desc: "Complete verification later",
+                },
+              ] as const
+            ).map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={role === option.id}
+                onClick={() => setRole(option.id)}
+                className={`rounded-xl border p-3.5 text-left transition ${
+                  role === option.id
+                    ? "border-teal-700 bg-teal-50 ring-2 ring-teal-700/20"
+                    : "border-slate-300 bg-white hover:border-slate-400"
+                }`}
+              >
+                <span className="block text-sm font-bold text-slate-900">
+                  {option.title}
+                </span>
+                <span className="mt-0.5 block text-xs text-slate-600">
+                  {option.desc}
+                </span>
+              </button>
+            ))}
+          </div>
+
+          <form onSubmit={handleSignup} className="mt-6 space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="fullName" className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Full name
+                </label>
+                <input
+                  id="fullName"
+                  type="text"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  required
+                  autoComplete="name"
+                  placeholder="Your full name"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="phone" className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Phone number
+                </label>
+                <input
+                  id="phone"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  required
+                  autoComplete="tel"
+                  placeholder="+92 300 0000000"
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="email" className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Email address
+                </label>
+                <input
+                  id="email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  required
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label htmlFor="gender" className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                  Gender (safety matching)
+                </label>
+                <select
+                  id="gender"
+                  value={gender}
+                  onChange={(e) => setGender(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Select later</option>
+                  <option value="female">Female</option>
+                  <option value="male">Male</option>
+                </select>
+              </div>
             </div>
 
             <div>
-              <label htmlFor="email" className="text-sm font-semibold text-[#1B554B]">Email address</label>
-              <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" placeholder="you@example.com" className={inputClass} />
+              <label htmlFor="password" className="text-xs font-bold uppercase tracking-wider text-slate-700">
+                Password
+              </label>
+              <div className="relative">
+                <input
+                  id="password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  placeholder="At least 8 characters"
+                  className={`${inputClass} pr-16`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-3 top-1/2 mt-[3px] -translate-y-1/2 text-xs font-semibold text-slate-500 hover:text-slate-900"
+                >
+                  {showPassword ? "Hide" : "Show"}
+                </button>
+              </div>
             </div>
 
-            <div>
-              <label htmlFor="phone" className="text-sm font-semibold text-[#1B554B]">Phone number</label>
-              <input id="phone" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} required autoComplete="tel" placeholder="+92..." className={inputClass} />
-            </div>
+            {role === "driver" && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-5 text-amber-900">
+                Driver access must be enabled by a TrustGO administrator before
+                vehicle and document verification opens. This selection does not
+                automatically grant driver permissions.
+              </p>
+            )}
 
-            <div>
-              <label htmlFor="role" className="text-sm font-semibold text-[#1B554B]">I want to join as</label>
-              <select id="role" value={role} onChange={(e) => setRole(e.target.value)} className={inputClass}>
-                <option value="passenger">Passenger</option>
-                <option value="driver">Driver</option>
-              </select>
-              <p className="mt-2 text-xs leading-5 text-[#7B8C88]">Driver access must be enabled by a TrustGO administrator before verification and ride services are available. This selection does not grant driver permissions.</p>
-            </div>
+            {error && (
+              <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+                {error}
+              </p>
+            )}
+            {success && (
+              <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm leading-6 text-emerald-800">
+                {success}
+              </p>
+            )}
 
-            <div>
-              <label htmlFor="password" className="text-sm font-semibold text-[#1B554B]">Password</label>
-              <input id="password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required minLength={8} autoComplete="new-password" placeholder="Create a password" className={inputClass} />
-              <p className="mt-2 text-xs text-[#7B8C88]">Use at least 8 characters.</p>
-            </div>
-
-            {error && <p role="alert" className="rounded-xl border border-red-100 bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-            {success && <p role="status" className="rounded-xl border border-[#CDEFE5] bg-[#f0faf5] p-3 text-sm leading-6 text-[#176b5e]">{success}</p>}
-
-            <button type="submit" disabled={loading} className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1B554B] px-5 py-3.5 font-bold text-white shadow-lg shadow-[#1B554B]/20 transition duration-200 hover:-translate-y-0.5 hover:bg-[#123F37] disabled:cursor-not-allowed disabled:opacity-60">
-              {loading ? "Creating your account..." : "Create account"} {!loading && <span aria-hidden="true">→</span>}
+            <button
+              type="submit"
+              disabled={loading}
+              className="tg-button-primary w-full py-3.5 text-sm disabled:opacity-60"
+            >
+              {loading ? "Creating account..." : `Create ${role} account`}
             </button>
           </form>
 
-          <p className="mt-6 text-center text-sm text-[#52645F]">Already have an account?{" "}
-            <Link href="/login" className="font-bold text-[#1B554B] hover:underline">Log in</Link>
+          <p className="mt-6 text-center text-sm text-slate-600">
+            Already have an account?{" "}
+            <Link href="/login" className="font-bold text-teal-700 hover:underline">
+              Sign in
+            </Link>
           </p>
-        </section>
-      </div>
+        </div>
+      </section>
     </main>
   );
 }

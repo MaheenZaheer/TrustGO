@@ -1,0 +1,19 @@
+{
+  "expo": {
+    "name": "TrustGO",
+    "slug": "trustgo-mobile",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#0B1220"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.trustgo.mobile"
+    },
+    "android": {
+      "package": "com.trustgo.mobile"
+    }
+  }
+}

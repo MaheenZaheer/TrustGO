@@ -17,12 +17,33 @@ function parseOfferAmount(value: unknown): number {
 }
 
 function mapFareOfferRpcError(error: unknown): ApiError {
+  const code =
+    typeof error === "object" && error !== null && "code" in error
+      ? String((error as { code?: unknown }).code ?? "")
+      : "";
   const message =
     typeof error === "object" && error !== null && "message" in error
       ? String((error as { message?: unknown }).message ?? "")
       : "";
   const lower = message.toLowerCase();
 
+  if (
+    code === "42P01" ||
+    code === "42703" ||
+    code === "42883" ||
+    code === "PGRST202" ||
+    code === "PGRST204" ||
+    code === "PGRST205" ||
+    lower.includes("does not exist") ||
+    lower.includes("schema cache")
+  ) {
+    return new ApiError(
+      "INTERNAL_ERROR",
+      "Fare negotiation is temporarily unavailable. Please try again shortly.",
+      503,
+      { code, message, details: error }
+    );
+  }
   if (lower.includes("locked")) {
     return new ApiError(
       "BOOKING_CONFLICT",
@@ -60,6 +81,14 @@ function mapFareOfferRpcError(error: unknown): ApiError {
       "BOOKING_NOT_FOUND",
       "This ride or fare offer could not be accessed.",
       404,
+      error
+    );
+  }
+  if (code === "42501") {
+    return new ApiError(
+      "INVALID_REQUEST",
+      "You do not have permission to submit this fare offer for this ride.",
+      403,
       error
     );
   }

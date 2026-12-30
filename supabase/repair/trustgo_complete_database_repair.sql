@@ -534,6 +534,8 @@ SET search_path = pg_catalog, public
 AS $$
 DECLARE
   v_reporter public.users%ROWTYPE;
+  v_reporter_name text;
+  v_reporter_role text;
   v_title text := 'Urgent SOS Emergency';
   v_message text;
   v_metadata jsonb;
@@ -547,16 +549,19 @@ BEGIN
     RAISE EXCEPTION 'An active passenger or driver profile is required for SOS.';
   END IF;
 
+  v_reporter_name := COALESCE(NULLIF(btrim(v_reporter.full_name), ''), 'TrustGO user');
+  v_reporter_role := v_reporter.role::text;
+
   v_message := COALESCE(
     NULLIF(btrim(NEW.message), ''),
-    'SOS triggered by ' || v_reporter.full_name || '.'
+    'SOS triggered by ' || v_reporter_name || '.'
   );
   v_metadata := jsonb_build_object(
     'incident_id', NEW.id,
     'ride_id', NEW.ride_id,
     'reporter_id', NEW.reporter_id,
-    'reporter_name', v_reporter.full_name,
-    'reporter_role', v_reporter.role,
+    'reporter_name', v_reporter_name,
+    'reporter_role', v_reporter_role,
     'latitude', NEW.latitude,
     'longitude', NEW.longitude
   );
@@ -583,7 +588,7 @@ BEGIN
          NEW.ride_id,
          'sos_admin_emergency',
          v_title,
-         v_reporter.full_name || ' (' || v_reporter.role || ') triggered an SOS.',
+         v_reporter_name || ' (' || v_reporter_role || ') triggered an SOS.',
          '/admin/safety',
          v_metadata
   FROM public.users AS admin
@@ -1546,6 +1551,20 @@ BEGIN
         EXECUTE format('ALTER PUBLICATION supabase_realtime ADD TABLE public.%I', v_table);
       END IF;
     END LOOP;
+  END IF;
+END;
+$$;
+
+-- ----------------------------------------------------------------------------
+-- 8b. DEACTIVATE LEGACY 'Women Driver' FARE CATEGORY (preserve historical rides)
+-- ----------------------------------------------------------------------------
+DO $$
+BEGIN
+  IF to_regclass('public.ride_fare_configs') IS NOT NULL THEN
+    UPDATE public.ride_fare_configs
+    SET is_active = false
+    WHERE lower(btrim(ride_category)) = 'women driver'
+      AND is_active = true;
   END IF;
 END;
 $$;

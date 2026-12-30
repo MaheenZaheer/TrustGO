@@ -1,37 +1,69 @@
 export const DRIVER_RIDE_CATEGORIES = [
   "standard",
-  "women driver",
   "premium",
   "suv",
 ] as const;
+
+export const VEHICLE_CONDITIONS = ["excellent", "good", "fair"] as const;
+export type VehicleCondition = (typeof VEHICLE_CONDITIONS)[number];
+
+export const PREMIUM_ELIGIBILITY_RULES = {
+  minModelYear: 2018,
+  requireWorkingAc: true,
+  allowedConditions: ["excellent", "good"] as readonly VehicleCondition[],
+};
+
+export function evaluatePremiumEligibility(input: {
+  modelYear?: number | null;
+  hasAc?: boolean | null;
+  acWorking?: boolean | null;
+  condition?: string | null;
+}): { eligible: boolean; reasons: string[] } {
+  const reasons: string[] = [];
+  const currentYear = new Date().getFullYear();
+
+  if (
+    typeof input.modelYear !== "number" ||
+    !Number.isInteger(input.modelYear) ||
+    input.modelYear < PREMIUM_ELIGIBILITY_RULES.minModelYear ||
+    input.modelYear > currentYear + 1
+  ) {
+    reasons.push(
+      `Vehicle must be model year ${PREMIUM_ELIGIBILITY_RULES.minModelYear} or newer.`
+    );
+  }
+
+  if (PREMIUM_ELIGIBILITY_RULES.requireWorkingAc) {
+    if (input.hasAc !== true || input.acWorking !== true) {
+      reasons.push("Air conditioning must be installed and working.");
+    }
+  }
+
+  const normalizedCondition = input.condition?.trim().toLowerCase() ?? "";
+  if (
+    !PREMIUM_ELIGIBILITY_RULES.allowedConditions.includes(
+      normalizedCondition as VehicleCondition
+    )
+  ) {
+    reasons.push("Vehicle condition must be rated Good or Excellent.");
+  }
+
+  return {
+    eligible: reasons.length === 0,
+    reasons,
+  };
+}
 
 export const DRIVER_GENDER_PREFERENCES = ["female", "male", "either"] as const;
 export type DriverGenderPreference = (typeof DRIVER_GENDER_PREFERENCES)[number];
 
 export function resolvePassengerDriverPreference(
   passengerGender: string | null | undefined,
-  rideCategory: string,
+  _rideCategory: string,
   requestedPreference?: string | null
 ): { ok: true; preference: DriverGenderPreference } | { ok: false; message: string } {
   const normalizedGender = passengerGender?.trim().toLowerCase() ?? "";
-  const normalizedCategory = rideCategory.trim().toLowerCase();
   const normalizedPref = requestedPreference?.trim().toLowerCase() ?? "";
-
-  if (normalizedCategory === "women driver") {
-    if (normalizedGender !== "female") {
-      return {
-        ok: false,
-        message: "Only female passengers can book the Women Driver category.",
-      };
-    }
-    if (normalizedPref && normalizedPref !== "female") {
-      return {
-        ok: false,
-        message: "Women Driver rides require a female driver preference.",
-      };
-    }
-    return { ok: true, preference: "female" };
-  }
 
   if (normalizedGender !== "female") {
     if (normalizedPref && normalizedPref !== "male") {
@@ -65,12 +97,11 @@ export function isDriverGenderMatchForRide(params: {
   driverGenderVerified: boolean;
   driverAcceptMalePassengers: boolean;
 }): boolean {
-  const category = params.rideCategory?.trim().toLowerCase() ?? "";
   const pref = params.driverGenderPreference?.trim().toLowerCase() ?? "";
   const driverGender = params.driverGender?.trim().toLowerCase() ?? "";
   const passengerGender = params.passengerGender?.trim().toLowerCase() ?? "";
 
-  if (category === "women driver" || pref === "female") {
+  if (pref === "female") {
     return driverGender === "female" && params.driverGenderVerified;
   }
 
@@ -100,9 +131,11 @@ export function isVehicleEligibleForRide(
   rideCategory: string | null,
   vehicleType: string | null,
   vehicleVerified: boolean,
-  driverGender: string | null,
-  genderVerified: boolean
+  _driverGender?: string | null,
+  _genderVerified?: boolean
 ): boolean {
+  void _driverGender;
+  void _genderVerified;
   const category = rideCategory?.trim().toLowerCase();
   if (
     !category ||
@@ -111,10 +144,6 @@ export function isVehicleEligibleForRide(
     return false;
   }
   if (!vehicleVerified) return false;
-
-  if (category === "women driver") {
-    return driverGender?.trim().toLowerCase() === "female" && genderVerified;
-  }
   return vehicleType?.trim().toLowerCase() === category;
 }
 

@@ -93,7 +93,6 @@ function loadAuthApi(supabaseServerMock) {
 
 const validFareRows = [
   ["Standard", 100, 35],
-  ["Women Driver", 100, 35],
   ["Premium", 250, 60],
   ["SUV", 500, 80],
 ].map(([category, baseFare, ratePerKm], index) => ({
@@ -126,13 +125,13 @@ test("validates all required distance-based fares and calculates exact totals", 
     categories.map((category) =>
       pricing.calculateFareBreakdown(category, 10).finalFare
     ),
-    [450, 450, 850, 1300]
+    [450, 850, 1300]
   );
   assert.deepEqual(
     categories.map((category) =>
       pricing.calculateFareBreakdown(category, 20).finalFare
     ),
-    [800, 800, 1450, 2100]
+    [800, 1450, 2100]
   );
 });
 
@@ -320,7 +319,7 @@ test("keeps the supported passenger fares while ignoring other active fare rows"
 
   assert.deepEqual(
     categories.map(({ rideCategory }) => rideCategory),
-    ["Standard", "Women Driver", "Premium", "SUV"]
+    ["Standard", "Premium", "SUV"]
   );
 });
 
@@ -333,7 +332,8 @@ test("validates server request fields and calculated route distance", () => {
   assert.throws(() => validation.requireCoordinatePair(91, 74.3, "pickup"));
   assert.throws(() => validation.requireQueryNumber(null, "latitude"));
   assert.throws(() => validation.requireQueryNumber("", "latitude"));
-  assert.equal(validation.requireRideCategory("women driver"), "Women Driver");
+  assert.equal(validation.requireRideCategory("standard"), "Standard");
+  assert.throws(() => validation.requireRideCategory("women driver"));
   assert.throws(() => validation.requireRideCategory("unlisted"));
   assert.equal(validation.requirePaymentMethod("CARD"), "card");
   assert.throws(() => validation.requirePaymentMethod("crypto"));
@@ -369,6 +369,26 @@ test("enforces verified vehicle, gender, and current-location eligibility", () =
       "SUV",
       true,
       "female",
+      true
+    ),
+    false
+  );
+  assert.equal(
+    driverEligibility.isVehicleEligibleForRide(
+      "Premium",
+      "Premium",
+      true,
+      "female",
+      true
+    ),
+    true
+  );
+  assert.equal(
+    driverEligibility.isVehicleEligibleForRide(
+      "Premium",
+      "Premium",
+      true,
+      "male",
       true
     ),
     true
@@ -2459,7 +2479,7 @@ test("booking calculates fare from server fare rows and route distance", async (
     assert.equal(Object.hasOwn(insertedRide, "p_base_fare"), false);
 
     const expectedFares = {
-      "Women Driver": 450,
+      Standard: 450,
       Premium: 850,
       SUV: 1300,
     };
@@ -2543,12 +2563,12 @@ test("gender-aware matching rules cover all passenger/driver gender combinations
     { ok: true, preference: "either" }
   );
   assert.deepEqual(
-    driverEligibility.resolvePassengerDriverPreference("female", "Women Driver", undefined),
-    { ok: true, preference: "female" }
+    driverEligibility.resolvePassengerDriverPreference("female", "Premium", undefined),
+    { ok: true, preference: "either" }
   );
-  assert.equal(
-    driverEligibility.resolvePassengerDriverPreference("female", "Women Driver", "male").ok,
-    false
+  assert.deepEqual(
+    driverEligibility.resolvePassengerDriverPreference("female", "Premium", "female"),
+    { ok: true, preference: "female" }
   );
 
   // Male passenger restrictions (forged female / either / Women Driver rejected)
@@ -2740,8 +2760,8 @@ test("booking and nearby APIs reject forged female/Women Driver requests from ma
       }),
     })
   );
-  assert.equal(forgedBooking.status, 403);
-  assert.equal(forgedBooking.body.error.code, "PASSENGER_REQUIRED");
+  assert.equal(forgedBooking.status, 400);
+  assert.equal(forgedBooking.body.error.code, "INVALID_REQUEST");
 });
 
 test("female driver cannot accept male-preference ride when accept_male_passengers is disabled", async () => {
@@ -3820,7 +3840,7 @@ test("auth/me returns persisted profile role and rides/config reports actionable
     new Request("https://trustgo.example/api/rides/config")
   );
   assert.equal(validConfigRes.status, 200);
-  assert.equal(validConfigRes.body.data.categories.length, 4);
+  assert.equal(validConfigRes.body.data.categories.length, 3);
 
   fareRows = [];
   const originalConsoleError = console.error;
@@ -4243,7 +4263,8 @@ test("end-to-end TrustGO workflow: verification -> admin approval -> booking -> 
         body: JSON.stringify({
           pickup: { name: "UET Lahore", lat: 31.5, lng: 74.3 },
           destination: { name: "Gulberg", lat: 31.6, lng: 74.4 },
-          rideCategory: "Women Driver",
+          rideCategory: "Standard",
+          driverGenderPreference: "female",
           paymentMethod: "cash",
         }),
       })
@@ -4589,7 +4610,7 @@ test("driver pending rides exclude mismatched vehicle categories and admin alert
   assert.equal(ridesRes.status, 200);
   assert.deepEqual(
     ridesRes.body.data.pendingRides.map((r) => r.ride_category),
-    ["Standard", "Women Driver"]
+    ["Standard"]
   );
 
   const selectedColumns = [];
@@ -5513,6 +5534,26 @@ test("completion dispute API and admin resolution API enforce roles and call RPC
   );
   assert.equal(resolveRes.status, 200);
   assert.equal(resolveRes.body.data.resolution.decision, "complete");
+});
+
+test("evaluatePremiumEligibility enforces model year, working AC, and condition rules", () => {
+  const qualified = driverEligibility.evaluatePremiumEligibility({
+    modelYear: 2022,
+    hasAc: true,
+    acWorking: true,
+    condition: "excellent",
+  });
+  assert.equal(qualified.eligible, true);
+  assert.equal(qualified.reasons.length, 0);
+
+  const rejected = driverEligibility.evaluatePremiumEligibility({
+    modelYear: 2014,
+    hasAc: true,
+    acWorking: false,
+    condition: "fair",
+  });
+  assert.equal(rejected.eligible, false);
+  assert.equal(rejected.reasons.length, 3);
 });
 
 test("rate limiter enforces sliding window, isolates keys, and sets Retry-After header", () => {

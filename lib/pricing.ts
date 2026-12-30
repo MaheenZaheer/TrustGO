@@ -52,20 +52,9 @@ export const DEFAULT_RIDE_CATEGORIES: RideCategoryConfig[] = [
     baseFare: 100,
     ratePerKm: 35,
     icon: "🚘",
-    description: "Affordable everyday ride.",
+    description: "Affordable everyday ride with verified drivers.",
     badge: "PKR 35 / km",
     sortOrder: 1,
-  },
-  {
-    rideCategory: "Women Driver",
-    rideType: "Women Driver",
-    pricingMode: "dynamic",
-    baseFare: 100,
-    ratePerKm: 35,
-    icon: "👩",
-    description: "Ride with a verified female driver.",
-    badge: "PKR 35 / km",
-    sortOrder: 2,
   },
   {
     rideCategory: "Premium",
@@ -74,9 +63,9 @@ export const DEFAULT_RIDE_CATEGORIES: RideCategoryConfig[] = [
     baseFare: 250,
     ratePerKm: 60,
     icon: "✨",
-    description: "Higher-quality and more comfortable vehicle.",
+    description: "Approved newer AC vehicles for extra comfort.",
     badge: "PKR 60 / km",
-    sortOrder: 3,
+    sortOrder: 2,
   },
   {
     rideCategory: "SUV",
@@ -87,7 +76,7 @@ export const DEFAULT_RIDE_CATEGORIES: RideCategoryConfig[] = [
     icon: "🚗",
     description: "Spacious vehicle for groups and extra luggage.",
     badge: "PKR 80 / km",
-    sortOrder: 4,
+    sortOrder: 3,
   },
 ];
 

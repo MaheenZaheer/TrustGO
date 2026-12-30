@@ -244,8 +244,6 @@ export async function POST(request: Request) {
         longitude: coordinates.lng,
         message: notes,
         status: "active",
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
       })
       .select("id, ride_id, reporter_id, latitude, longitude, message, status, created_at")
       .single();
@@ -258,8 +256,16 @@ export async function POST(request: Request) {
         code === "PGRST204" ||
         code === "PGRST205";
       const isPermissionError = code === "42501";
+      const rawMessage = String(
+        (incidentError as { message?: unknown } | null)?.message ?? ""
+      );
+      const schemaDetailMatch =
+        /Could not find the '([^']+)' column of '([^']+)'/i.exec(rawMessage);
+      const safeDetail = schemaDetailMatch
+        ? ` — missing column '${schemaDetailMatch[1]}' on '${schemaDetailMatch[2]}'`
+        : "";
       const message = isSchemaMismatch
-        ? "SOS alert could not be recorded because the Supabase database schema is missing required columns or tables. Run supabase/repair/trustgo_complete_database_repair.sql in Supabase SQL Editor and retry."
+        ? `SOS alert could not be recorded because the Supabase database schema is missing required columns or tables (${code}${safeDetail}). Run supabase/repair/trustgo_complete_database_repair.sql in Supabase SQL Editor and retry.`
         : isPermissionError
           ? "SOS alert could not be recorded because your account does not currently have permission to create an SOS incident."
           : "SOS alert could not be recorded. Call local emergency services directly if you are in immediate danger.";

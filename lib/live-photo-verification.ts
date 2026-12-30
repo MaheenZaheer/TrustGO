@@ -43,7 +43,7 @@ export function isFemaleRideRequiringLivePhoto(ride: {
   const preference = String(ride.driver_gender_preference ?? "")
     .trim()
     .toLowerCase();
-  return category === "women driver" || preference === "female";
+  return preference === "female";
 }
 
 export function isLivePhotoRequiredForParticipants(params: {

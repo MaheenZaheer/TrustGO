@@ -232,7 +232,7 @@ export function FareNegotiationPanel({
       )}
 
       {canNegotiate && (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="mt-3.5 grid gap-2 sm:grid-cols-[9.5rem_minmax(0,1fr)_auto] sm:items-center">
           <input
             type="number"
             min="1"
@@ -244,20 +244,20 @@ export function FareNegotiationPanel({
                 ? "Your offer (PKR)"
                 : "Counteroffer (PKR)"
             }
-            className="w-36 rounded-lg border border-[#D7E3E5] bg-white px-3 py-1.5 text-xs outline-none focus:border-[#1B554B]"
+            className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs outline-none focus:border-teal-700"
           />
           <input
             type="text"
             value={offerNotes}
             onChange={(e) => setOfferNotes(e.target.value)}
             placeholder="Optional note"
-            className="min-w-[160px] flex-1 rounded-lg border border-[#D7E3E5] bg-white px-3 py-1.5 text-xs outline-none focus:border-[#1B554B]"
+            className="w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs outline-none focus:border-teal-700"
           />
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleProposeOffer()}
-            className="rounded-lg bg-[#1B554B] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[#123F37] disabled:opacity-50"
+            className="tg-button-primary whitespace-nowrap px-4 py-2 text-xs disabled:opacity-50"
           >
             {busy ? "Sending..." : role === "passenger" ? "Send Offer" : "Propose Fare"}
           </button>
