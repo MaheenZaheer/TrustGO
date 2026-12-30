@@ -30,7 +30,6 @@ export default function SignupPage() {
           data: {
             full_name: fullName.trim(),
             phone: phone.trim(),
-            role,
           },
         },
       });
@@ -41,9 +40,17 @@ export default function SignupPage() {
       }
 
       if (data.session) {
-        setSuccess("Your account has been created successfully. You can now log in.");
+        setSuccess(
+          role === "driver"
+            ? "Your account has been created. Driver access must be enabled by a TrustGO administrator before you can use driver services."
+            : "Your account has been created successfully. You can now log in."
+        );
       } else {
-        setSuccess("Your account request was successful. Please check your email and confirm your email address before logging in.");
+        setSuccess(
+          role === "driver"
+            ? "Your account was created. Confirm your email, then contact a TrustGO administrator to enable driver access."
+            : "Your account request was successful. Please check your email and confirm your email address before logging in."
+        );
       }
     } catch (err) {
       console.error("Signup failed:", err);
@@ -125,7 +132,7 @@ export default function SignupPage() {
                 <option value="passenger">Passenger</option>
                 <option value="driver">Driver</option>
               </select>
-              <p className="mt-2 text-xs leading-5 text-[#7B8C88]">Drivers will need to complete the required verification before accepting rides.</p>
+              <p className="mt-2 text-xs leading-5 text-[#7B8C88]">Driver access must be enabled by a TrustGO administrator before verification and ride services are available. This selection does not grant driver permissions.</p>
             </div>
 
             <div>

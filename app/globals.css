@@ -2,15 +2,20 @@
 
 :root {
   color-scheme: light;
-  --background: #f7faf9;
-  --foreground: #010202;
-  --trustgo-forest: #1b554b;
-  --trustgo-mint: #24b491;
-  --trustgo-blue: #74aeed;
-  --trustgo-accent: #1b554b;
-  --trustgo-ink: #010202;
-  --trustgo-muted: #52645f;
-  --trustgo-border: #e2eaec;
+  --background: #f3f5f8;
+  --foreground: #0f172a;
+  --trustgo-obsidian: #0b1220;
+  --trustgo-surface: #ffffff;
+  --trustgo-forest: #0f766e;
+  --trustgo-forest-dark: #115e59;
+  --trustgo-mint: #10b981;
+  --trustgo-blue: #2563eb;
+  --trustgo-rose: #e11d48;
+  --trustgo-accent: #0f766e;
+  --trustgo-ink: #0f172a;
+  --trustgo-muted: #475569;
+  --trustgo-subtle: #64748b;
+  --trustgo-border: #e2e8f0;
 }
 
 @theme inline {
@@ -27,19 +32,19 @@ html {
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
-  font-feature-settings: "ss01" on;
+  font-family: var(--font-geist-sans), "Inter", Arial, Helvetica, sans-serif;
+  font-feature-settings: "ss01" on, "cv02" on;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 }
 
 ::selection {
-  background: #cbe8dd;
-  color: #010202;
+  background: #ccfbf1;
+  color: #0f172a;
 }
 
 :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--trustgo-accent) 70%, white);
+  outline: 3px solid color-mix(in srgb, var(--trustgo-accent) 65%, white);
   outline-offset: 2px;
 }
 
@@ -50,14 +55,14 @@ body {
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
-  border-radius: 0.75rem;
+  border-radius: 0.875rem;
 }
 
 input:not([type="checkbox"]):not([type="radio"]):focus,
 select:focus,
 textarea:focus {
   border-color: var(--trustgo-accent);
-  box-shadow: 0 0 0 3px rgb(36 180 145 / 16%);
+  box-shadow: 0 0 0 3px rgb(15 118 110 / 14%);
 }
 
 button {
@@ -74,40 +79,43 @@ button:disabled {
 }
 
 .tg-card {
-  border: 1px solid color-mix(in srgb, var(--trustgo-border) 78%, white);
-  border-radius: 1.35rem;
-  background: #fff;
-  box-shadow: 0 12px 36px rgb(1 2 2 / 5%);
+  border: 1px solid var(--trustgo-border);
+  border-radius: 1.25rem;
+  background: var(--trustgo-surface);
+  box-shadow:
+    0 1px 2px rgb(15 23 42 / 4%),
+    0 10px 28px -12px rgb(15 23 42 / 8%);
 }
 
 .tg-card thead tr {
-  background: #F4F7F7;
-  color: #52645F;
+  background: #f8fafc;
+  color: var(--trustgo-subtle);
 }
 
 .tg-card thead th {
   font-size: 0.7rem;
   font-weight: 700;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 .tg-card tbody tr {
-  transition: background-color 130ms ease;
+  transition: background-color 140ms ease;
 }
 
 .tg-card tbody tr:hover {
-  background: #f8fbf9;
+  background: #f8fafc;
 }
 
 .tg-button-primary,
 .tg-button-secondary {
   display: inline-flex;
-  min-height: 2.5rem;
+  min-height: 2.6rem;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border-radius: 0.75rem;
-  font-weight: 650;
+  border-radius: 0.875rem;
+  font-weight: 600;
   transition:
     color 150ms ease,
     background-color 150ms ease,
@@ -119,25 +127,27 @@ button:disabled {
 .tg-button-primary {
   border: 1px solid var(--trustgo-forest);
   background: var(--trustgo-forest);
-  color: white;
-  box-shadow: 0 5px 14px rgb(27 85 75 / 16%);
+  color: #ffffff;
+  box-shadow: 0 6px 16px -4px rgb(15 118 110 / 32%);
 }
 
 .tg-button-primary:hover:not(:disabled) {
-  border-color: #123f37;
-  background: #123f37;
-  box-shadow: 0 7px 18px rgb(27 85 75 / 20%);
+  border-color: var(--trustgo-forest-dark);
+  background: var(--trustgo-forest-dark);
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px -6px rgb(15 118 110 / 38%);
 }
 
 .tg-button-secondary {
   border: 1px solid var(--trustgo-border);
-  background: white;
-  color: var(--trustgo-forest);
+  background: #ffffff;
+  color: var(--trustgo-ink);
 }
 
 .tg-button-secondary:hover:not(:disabled) {
-  border-color: #b7e9dc;
-  background: #f1fbf8;
+  border-color: #99f6e4;
+  background: #f0fdfa;
+  color: var(--trustgo-forest);
 }
 
 .tg-shell {
@@ -147,35 +157,47 @@ button:disabled {
 }
 
 .tg-nav-link {
-  border-radius: 0.9rem;
+  border-radius: 0.875rem;
   color: var(--trustgo-muted);
   transition: background-color 150ms ease, color 150ms ease, transform 150ms ease;
 }
 
 .tg-nav-link:hover,
 .tg-nav-link[aria-current="page"] {
-  background: #eaf7f3;
+  background: #f0fdfa;
   color: var(--trustgo-forest);
 }
 
 @media (min-width: 768px) {
-  .tg-passenger-sidebar .tg-nav-link {
-    color: rgb(255 255 255 / 68%);
+  .tg-passenger-sidebar {
+    background: var(--trustgo-obsidian) !important;
   }
 
-  .tg-passenger-sidebar .tg-nav-link:hover,
+  .tg-passenger-sidebar .tg-nav-link {
+    color: rgb(226 232 240 / 78%);
+  }
+
+  .tg-passenger-sidebar .tg-nav-link:hover {
+    background: rgb(255 255 255 / 9%);
+    color: #ffffff;
+  }
+
   .tg-passenger-sidebar .tg-nav-link[aria-current="page"] {
     background: var(--trustgo-mint);
-    color: var(--trustgo-ink);
+    color: #062118;
+    font-weight: 700;
+    box-shadow: 0 6px 18px -6px rgb(16 185 129 / 45%);
   }
 }
 
 .tg-map-frame {
   overflow: hidden;
   border: 1px solid var(--trustgo-border);
-  border-radius: 1.5rem;
-  background: #e8f1f1;
-  box-shadow: 0 16px 45px rgb(1 2 2 / 8%);
+  border-radius: 1.35rem;
+  background: #e2e8f0;
+  box-shadow:
+    0 2px 4px rgb(15 23 42 / 4%),
+    0 18px 40px -16px rgb(15 23 42 / 14%);
 }
 
 @media (max-width: 767px) {

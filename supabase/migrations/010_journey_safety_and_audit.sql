@@ -120,19 +120,17 @@ GRANT EXECUTE ON FUNCTION public.verify_ride_pin(uuid, text) TO authenticated;
 -- 4. SOS Incidents
 CREATE TABLE IF NOT EXISTS public.sos_incidents (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  ride_id uuid NOT NULL REFERENCES public.rides(id) ON DELETE CASCADE,
-  triggered_by uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
-  trigger_role text NOT NULL CHECK (trigger_role IN ('passenger', 'driver')),
-  latitude double precision NOT NULL CHECK (latitude BETWEEN -90 AND 90),
-  longitude double precision NOT NULL CHECK (longitude BETWEEN -180 AND 180),
-  notes text NOT NULL DEFAULT '' CHECK (char_length(notes) <= 1000),
+  ride_id uuid REFERENCES public.rides(id) ON DELETE CASCADE,
+  reporter_id uuid NOT NULL REFERENCES public.users(id) ON DELETE RESTRICT,
+  latitude double precision CHECK (latitude BETWEEN -90 AND 90),
+  longitude double precision CHECK (longitude BETWEEN -180 AND 180),
+  message text,
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'acknowledged', 'resolved')),
   acknowledged_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
   acknowledged_at timestamptz,
-  resolved_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
   resolved_at timestamptz,
-  resolution_notes text,
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX IF NOT EXISTS idx_sos_incidents_status_created
@@ -148,7 +146,7 @@ CREATE POLICY "sos_incidents_select_participant_or_admin"
   TO authenticated
   USING (
     public.is_driver_verification_admin()
-    OR auth.uid() = triggered_by
+    OR auth.uid() = reporter_id
     OR EXISTS (
       SELECT 1 FROM public.rides AS r
       WHERE r.id = ride_id
@@ -161,12 +159,20 @@ CREATE POLICY "sos_incidents_insert_participant"
   ON public.sos_incidents FOR INSERT
   TO authenticated
   WITH CHECK (
-    auth.uid() = triggered_by
+    auth.uid() = reporter_id
     AND EXISTS (
-      SELECT 1 FROM public.rides AS r
-      WHERE r.id = ride_id
-        AND r.status::text IN ('pending', 'accepted', 'ongoing')
-        AND (r.passenger_id = auth.uid() OR r.driver_id = auth.uid())
+      SELECT 1 FROM public.users AS actor
+      WHERE actor.id = auth.uid()
+        AND actor.is_active = true
+        AND actor.role::text IN ('passenger', 'driver')
+    )
+    AND (
+      ride_id IS NULL
+      OR EXISTS (
+        SELECT 1 FROM public.rides AS r
+        WHERE r.id = ride_id
+          AND (r.passenger_id = auth.uid() OR r.driver_id = auth.uid())
+      )
     )
   );
 
@@ -181,13 +187,12 @@ CREATE POLICY "sos_incidents_update_admin"
 CREATE TABLE IF NOT EXISTS public.safety_alerts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ride_id uuid NOT NULL REFERENCES public.rides(id) ON DELETE CASCADE,
+  user_id uuid REFERENCES public.users(id) ON DELETE SET NULL,
   alert_type text NOT NULL CHECK (alert_type IN ('route_deviation', 'unusual_stop', 'sos')),
   severity text NOT NULL DEFAULT 'warning' CHECK (severity IN ('warning', 'critical')),
-  latitude double precision NOT NULL CHECK (latitude BETWEEN -90 AND 90),
-  longitude double precision NOT NULL CHECK (longitude BETWEEN -180 AND 180),
-  details text NOT NULL DEFAULT '' CHECK (char_length(details) <= 1000),
-  acknowledged boolean NOT NULL DEFAULT false,
-  acknowledged_by uuid REFERENCES public.users(id) ON DELETE SET NULL,
+  title text NOT NULL,
+  message text,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   acknowledged_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
@@ -217,6 +222,8 @@ CREATE POLICY "safety_alerts_insert_participant"
   ON public.safety_alerts FOR INSERT
   TO authenticated
   WITH CHECK (
+    auth.uid() = user_id
+    AND
     EXISTS (
       SELECT 1 FROM public.rides AS r
       WHERE r.id = ride_id
@@ -275,41 +282,44 @@ CREATE POLICY "ride_location_points_insert_participant"
     )
   );
 
--- 7. In-app Notifications
-CREATE TABLE IF NOT EXISTS public.notifications (
+-- 7. User notifications. public.notifications is reserved for the existing
+-- business-oriented notifications schema and is not the user inbox.
+CREATE TABLE IF NOT EXISTS public.user_notifications (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id uuid NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
   ride_id uuid REFERENCES public.rides(id) ON DELETE CASCADE,
   type text NOT NULL,
   title text NOT NULL,
   message text NOT NULL,
+  link text,
   is_read boolean NOT NULL DEFAULT false,
+  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-CREATE INDEX IF NOT EXISTS idx_notifications_user_created
-  ON public.notifications (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created
+  ON public.user_notifications (user_id, created_at DESC);
 
-ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
-REVOKE ALL ON public.notifications FROM PUBLIC, anon;
-GRANT SELECT, INSERT, UPDATE ON public.notifications TO authenticated;
+ALTER TABLE public.user_notifications ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.user_notifications FROM PUBLIC, anon;
+GRANT SELECT, INSERT, UPDATE ON public.user_notifications TO authenticated;
 
-DROP POLICY IF EXISTS "notifications_select_own" ON public.notifications;
-CREATE POLICY "notifications_select_own"
-  ON public.notifications FOR SELECT
+DROP POLICY IF EXISTS "user_notifications_select_own" ON public.user_notifications;
+CREATE POLICY "user_notifications_select_own"
+  ON public.user_notifications FOR SELECT
   TO authenticated
   USING (auth.uid() = user_id);
 
-DROP POLICY IF EXISTS "notifications_update_own" ON public.notifications;
-CREATE POLICY "notifications_update_own"
-  ON public.notifications FOR UPDATE
+DROP POLICY IF EXISTS "user_notifications_update_own" ON public.user_notifications;
+CREATE POLICY "user_notifications_update_own"
+  ON public.user_notifications FOR UPDATE
   TO authenticated
   USING (auth.uid() = user_id)
   WITH CHECK (auth.uid() = user_id);
 
-DROP POLICY IF EXISTS "notifications_insert_own_or_admin_or_participant" ON public.notifications;
-CREATE POLICY "notifications_insert_own_or_admin_or_participant"
-  ON public.notifications FOR INSERT
+DROP POLICY IF EXISTS "user_notifications_insert_related" ON public.user_notifications;
+CREATE POLICY "user_notifications_insert_related"
+  ON public.user_notifications FOR INSERT
   TO authenticated
   WITH CHECK (
     auth.uid() = user_id
@@ -439,9 +449,9 @@ BEGIN
 
     IF NOT EXISTS (
       SELECT 1 FROM pg_publication_tables
-      WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'notifications'
+      WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'user_notifications'
     ) THEN
-      ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications;
+      ALTER PUBLICATION supabase_realtime ADD TABLE public.user_notifications;
     END IF;
   END IF;
 END $$;

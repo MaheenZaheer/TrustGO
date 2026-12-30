@@ -386,7 +386,7 @@ BEGIN
   DELETE FROM public.sos_incidents WHERE ride_id = ANY(v_ride_ids);
   DELETE FROM public.ride_location_points WHERE ride_id = ANY(v_ride_ids);
   DELETE FROM public.ride_pins WHERE ride_id = ANY(v_ride_ids);
-  DELETE FROM public.notifications WHERE ride_id = ANY(v_ride_ids);
+  DELETE FROM public.user_notifications WHERE ride_id = ANY(v_ride_ids);
   DELETE FROM public.ride_driver_rejections WHERE ride_id = ANY(v_ride_ids);
 
   -- Remove vehicle verification rows and detach rides from the vehicles.
@@ -404,8 +404,6 @@ BEGIN
   SET verified_by = NULL WHERE verified_by = p_user_id;
   UPDATE public.vehicle_verifications
   SET reviewed_by = NULL WHERE reviewed_by = p_user_id;
-  UPDATE public.safety_alerts
-  SET acknowledged_by = NULL WHERE acknowledged_by = p_user_id;
   UPDATE public.sos_incidents
   SET acknowledged_by = NULL WHERE acknowledged_by = p_user_id;
   UPDATE public.ride_emergencies
@@ -417,7 +415,7 @@ BEGIN
   DELETE FROM public.passenger_verifications WHERE passenger_id = p_user_id;
   DELETE FROM public.emergency_contacts WHERE passenger_id = p_user_id;
   DELETE FROM public.trusted_contacts WHERE user_id = p_user_id;
-  DELETE FROM public.notifications WHERE user_id = p_user_id;
+  DELETE FROM public.user_notifications WHERE user_id = p_user_id;
   DELETE FROM public.driver_locations WHERE driver_id = p_user_id;
   DELETE FROM public.ride_driver_rejections WHERE driver_id = p_user_id;
   DELETE FROM public.ride_pins WHERE passenger_id = p_user_id;
@@ -427,8 +425,7 @@ BEGIN
   DELETE FROM public.ride_emergencies WHERE passenger_id = p_user_id;
   DELETE FROM public.ride_emergencies WHERE driver_id = p_user_id;
   DELETE FROM public.ride_status_history WHERE changed_by = p_user_id;
-  DELETE FROM public.sos_incidents WHERE triggered_by = p_user_id;
-  DELETE FROM public.sos_incidents WHERE user_id = p_user_id;
+  DELETE FROM public.sos_incidents WHERE reporter_id = p_user_id;
   DELETE FROM public.safety_alerts WHERE user_id = p_user_id;
   DELETE FROM public.admin_actions WHERE target_user_id = p_user_id;
 

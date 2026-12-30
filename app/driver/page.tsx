@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PaginationControls, PortalIcon, type PortalIconName } from "@/components/portal-ui";
 import { LivePhotoVerificationCard } from "@/components/LivePhotoVerificationCard";
+import { FareNegotiationPanel } from "@/components/FareNegotiationPanel";
 import {
   isFemaleRideRequiringLivePhoto,
   type LivePhotoVerificationState,
@@ -325,6 +326,7 @@ export default function DriverDashboardPage() {
   // Initialize authenticated driver profile, vehicle, and location
   useEffect(() => {
     let active = true;
+    let currentSessionUserId: string | null = null;
 
     async function init() {
       try {
@@ -338,6 +340,7 @@ export default function DriverDashboardPage() {
         }
 
         const uid = authData.user.id;
+        currentSessionUserId = uid;
         setUserId(uid);
 
         const identityResponse = await fetch("/api/auth/me", { cache: "no-store" });
@@ -347,9 +350,11 @@ export default function DriverDashboardPage() {
         if (!active) return;
         setPersistedAccountRole(identity.profile.role);
         if (identity.profile.id !== uid) {
+          setProfile(null);
           throw new Error("The authenticated session and saved TrustGO profile do not match. Sign out and back in, then contact support if the issue continues.");
         }
         if (identity.profile.role !== "driver") {
+          setProfile(null);
           setError(
             `This signed-in account is recorded as “${identity.profile.role}” in public.users. Driver APIs correctly require a saved driver role. Sign in with your driver account, or ask a TrustGO administrator to correct the account record if it is wrong.`
           );
@@ -454,6 +459,10 @@ export default function DriverDashboardPage() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session?.user) {
         router.replace("/login");
+        return;
+      }
+      if (currentSessionUserId && session.user.id !== currentSessionUserId) {
+        window.location.reload();
       }
     });
 
@@ -485,7 +494,7 @@ export default function DriverDashboardPage() {
         {
           event: "INSERT",
           schema: "public",
-          table: "notifications",
+          table: "user_notifications",
           filter: `user_id=eq.${userId}`,
         },
         () => {
@@ -958,6 +967,17 @@ export default function DriverDashboardPage() {
     setBusyRideId(rideId);
 
     try {
+      if (nextStatus === "completed") {
+        const response = await fetch("/api/driver/rides/completion-request", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rideId }),
+        });
+        await readApiResponse<{ completionRequest: unknown }>(response);
+        setMessage("Arrival request sent to the passenger. The ride remains ongoing until they confirm.");
+        await loadDriverRides();
+        return;
+      }
       const response = await fetch("/api/driver/rides/status", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -973,11 +993,7 @@ export default function DriverDashboardPage() {
         setRidePinInput("");
       }
 
-      if (
-        (nextStatus === "completed" || nextStatus === "cancelled") &&
-        isOnline &&
-        coords
-      ) {
+      if (nextStatus === "cancelled" && isOnline && coords) {
         setIsAvailable(true);
       }
 
@@ -993,32 +1009,46 @@ export default function DriverDashboardPage() {
   }
 
   async function handleDriverSos() {
-    if (!activeAssignedRide) return;
     setError("");
     setSosConfirmedMessage("");
     setSosBusy(true);
     try {
-      const lat = coords?.lat ?? activeAssignedRide.pickup_latitude;
-      const lng = coords?.lng ?? activeAssignedRide.pickup_longitude;
-      const response = await fetch("/api/safety/sos", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rideId: activeAssignedRide.id,
-          lat,
-          lng,
-          notes: sosNotes,
-        }),
-      });
-      const result = await readApiResponse<{
-        confirmed: boolean;
-        notificationDelivered: boolean;
-      }>(response);
+      const sendSos = async (rideIdToSend?: string) => {
+        const response = await fetch("/api/safety/sos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(rideIdToSend ? { rideId: rideIdToSend } : {}),
+            ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
+            notes: sosNotes,
+          }),
+        });
+        return readApiResponse<{
+          confirmed: boolean;
+          notificationDelivered: boolean;
+        }>(response);
+      };
+
+      let result: { confirmed: boolean; notificationDelivered: boolean };
+      try {
+        result = await sendSos(activeAssignedRide?.id);
+      } catch (firstErr) {
+        if (
+          activeAssignedRide?.id &&
+          firstErr instanceof Error &&
+          firstErr.message.toLowerCase().includes("not found")
+        ) {
+          result = await sendSos(undefined);
+        } else {
+          throw firstErr;
+        }
+      }
+
       if (result.confirmed) {
         setSosConfirmedMessage(
           result.notificationDelivered
             ? "SOS alert confirmed and logged for TrustGO safety administrators."
-            : "SOS incident recorded for safety administrators."
+            : "SOS incident recorded for safety administrators (in-app notification pending)."
         );
         setSosNotes("");
       }
@@ -1030,6 +1060,33 @@ export default function DriverDashboardPage() {
       );
     } finally {
       setSosBusy(false);
+    }
+  }
+
+  async function handleDisputeCompletion(rideId: string) {
+    setBusyRideId(rideId);
+    setError("");
+    setMessage("");
+    try {
+      const response = await fetch("/api/rides/completion-dispute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rideId,
+          reason: "Passenger has not confirmed arrival at destination.",
+        }),
+      });
+      await readApiResponse<{ dispute: unknown }>(response);
+      setMessage("Completion dispute submitted for TrustGO administrator review.");
+      await loadDriverRides();
+    } catch (disputeErr) {
+      setError(
+        disputeErr instanceof Error
+          ? disputeErr.message
+          : "Completion dispute could not be submitted."
+      );
+    } finally {
+      setBusyRideId(null);
     }
   }
 
@@ -1104,11 +1161,11 @@ export default function DriverDashboardPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F1F5F4] text-[#010202] md:flex">
-      <aside className="hidden w-60 shrink-0 flex-col bg-[#123F37] px-4 py-6 text-white shadow-xl md:sticky md:top-0 md:flex md:h-screen">
+    <div className="min-h-screen bg-[#F3F5F8] text-slate-900 md:flex">
+      <aside className="hidden w-64 shrink-0 flex-col bg-[#0B1220] px-4 py-6 text-white shadow-xl md:sticky md:top-0 md:flex md:h-screen">
         <Link href="/driver" className="flex items-center gap-3 rounded-2xl px-2 py-3">
-          <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[#24B491] text-sm font-black text-[#010202]">TG</span>
-          <span><span className="block text-lg font-extrabold tracking-tight">TrustGO</span><span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-white/60">Driver workspace</span></span>
+          <span className="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 text-xs font-black text-slate-950 shadow-md shadow-emerald-500/20">TG</span>
+          <span><span className="block text-lg font-extrabold tracking-tight">Trust<span className="text-emerald-400">GO</span></span><span className="block text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">Driver workspace</span></span>
         </Link>
         <div className="mt-7 rounded-2xl border border-white/10 bg-white/5 p-3">
           <p className="text-xs text-white/55">Signed in as</p>
@@ -1246,6 +1303,22 @@ export default function DriverDashboardPage() {
             {message}
           </div>
         )}
+
+        <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-red-700">Emergency SOS</p>
+            <p className="mt-1 text-xs text-red-800">Available with or without an active ride. Location is included when available.</p>
+            {sosConfirmedMessage && <p role="status" className="mt-1 text-xs font-semibold text-red-800">{sosConfirmedMessage}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleDriverSos()}
+            disabled={sosBusy}
+            className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-50"
+          >
+            {sosBusy ? "Sending SOS..." : "Send SOS"}
+          </button>
+        </section>
 
         {verificationLoaded &&
           (!vehicle?.is_verified ||
@@ -1475,19 +1548,31 @@ export default function DriverDashboardPage() {
 
                   <div className="flex flex-wrap gap-2">
                     {activeAssignedRide.status === "ongoing" && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateRideStatus(
-                            activeAssignedRide.id,
-                            "completed"
-                          )
-                        }
-                        disabled={busyRideId === activeAssignedRide.id}
-                        className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
-                      >
-                        Complete Ride
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleUpdateRideStatus(
+                              activeAssignedRide.id,
+                              "completed"
+                            )
+                          }
+                          disabled={busyRideId === activeAssignedRide.id}
+                          className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                        >
+                          Request completion
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleDisputeCompletion(activeAssignedRide.id)
+                          }
+                          disabled={busyRideId === activeAssignedRide.id}
+                          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                        >
+                          Dispute / Admin review
+                        </button>
+                      </>
                     )}
 
                     <button
@@ -1501,6 +1586,19 @@ export default function DriverDashboardPage() {
                       Cancel Ride
                     </button>
                   </div>
+
+                  {activeAssignedRide.status === "accepted" && (
+                    <FareNegotiationPanel
+                      rideId={activeAssignedRide.id}
+                      role="driver"
+                      estimatedFare={activeAssignedRide.estimated_fare}
+                      finalFare={activeAssignedRide.final_fare}
+                      agreedFare={activeAssignedRide.agreed_fare}
+                      fareLockedAt={activeAssignedRide.fare_locked_at}
+                      rideStatus={activeAssignedRide.status}
+                      onFareUpdated={() => void loadDriverRides()}
+                    />
+                  )}
 
                   {activeAssignedRide.status === "ongoing" &&
                     monitorEvaluation &&
@@ -1643,6 +1741,17 @@ export default function DriverDashboardPage() {
                         {ride.destination_address}
                       </p>
                     </div>
+
+                    <FareNegotiationPanel
+                      rideId={ride.id}
+                      role="driver"
+                      estimatedFare={ride.estimated_fare}
+                      finalFare={ride.final_fare}
+                      agreedFare={ride.agreed_fare}
+                      fareLockedAt={ride.fare_locked_at}
+                      rideStatus={ride.status}
+                      onFareUpdated={() => void loadDriverRides()}
+                    />
 
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#eef5f2] pt-3">
                       <span className="text-xs text-[#687A75]">

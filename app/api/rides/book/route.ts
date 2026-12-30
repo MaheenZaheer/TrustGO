@@ -150,6 +150,29 @@ export async function POST(request: NextRequest) {
     );
     const rideCategory = requireRideCategory(body.rideCategory);
     const paymentMethod = requirePaymentMethod(body.paymentMethod);
+    let proposedFare: number | null = null;
+    if (
+      body.proposedFare !== undefined &&
+      body.proposedFare !== null &&
+      body.proposedFare !== ""
+    ) {
+      const numericOffer =
+        typeof body.proposedFare === "number"
+          ? body.proposedFare
+          : Number(body.proposedFare);
+      if (
+        !Number.isFinite(numericOffer) ||
+        numericOffer <= 0 ||
+        numericOffer > 1_000_000
+      ) {
+        throw new ApiError(
+          "INVALID_REQUEST",
+          "Enter a valid proposed fare amount in PKR.",
+          400
+        );
+      }
+      proposedFare = Math.round(numericOffer * 100) / 100;
+    }
     const requestedPreference =
       body.driverGenderPreference !== undefined &&
       body.driverGenderPreference !== null &&
@@ -311,6 +334,20 @@ export async function POST(request: NextRequest) {
         driverId: bookingRecord.driver_id,
       });
     }
+
+    if (proposedFare !== null && bookingRecord.id) {
+      const { error: offerError } = await supabase
+        .schema("public")
+        .rpc("propose_ride_fare_offer", {
+          p_ride_id: bookingRecord.id,
+          p_amount: proposedFare,
+          p_notes: "Initial passenger offer",
+        });
+      if (offerError) {
+        console.error("[POST /api/rides/book] initial fare offer failed:", offerError);
+      }
+    }
+
     return apiSuccess({ booking: bookingRecord }, 201);
   } catch (error) {
     return apiErrorResponse(error, "POST /api/rides/book");

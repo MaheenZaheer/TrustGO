@@ -51,6 +51,11 @@ export default function ManageUsers() {
         });
         const result = await response.json();
         if (!response.ok || !result.success) {
+          if (response.status === 401 || response.status === 403) {
+            throw new Error(
+              "Administrator access is required. If you signed into a passenger or driver account in another tab, sign back in with your admin account in a separate browser profile or Incognito window."
+            );
+          }
           throw new Error(result.error?.message ?? "Users could not be loaded.");
         }
         if (!cancelled) {

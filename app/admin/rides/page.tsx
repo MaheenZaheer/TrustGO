@@ -24,6 +24,16 @@ type AdminRide = {
   cancelled_at: string | null;
   passengerName: string;
   driverName: string;
+  completionRequest?: {
+    ride_id: string;
+    status: string;
+    driver_distance_meters: number | null;
+    requested_at: string | null;
+    dispute_reason?: string | null;
+    disputed_at?: string | null;
+    resolution_notes?: string | null;
+    resolved_at?: string | null;
+  } | null;
 };
 
 const STATUSES = ["pending", "accepted", "ongoing", "completed", "cancelled"];
@@ -42,6 +52,10 @@ export default function AdminRidesPage() {
   const [status, setStatus] = useState("all");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [actionMessage, setActionMessage] = useState("");
+  const [busyRideId, setBusyRideId] = useState<string | null>(null);
+  const [resolutionNotesByRide, setResolutionNotesByRide] = useState<Record<string, string>>({});
+  const [reloadTick, setReloadTick] = useState(0);
   const [page, setPage] = useState(1);
   const visibleRides = rides.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
 
@@ -81,7 +95,47 @@ export default function AdminRidesPage() {
     return () => {
       cancelled = true;
     };
-  }, [debouncedSearch, status]);
+  }, [debouncedSearch, status, reloadTick]);
+
+  async function handleResolveCompletion(
+    rideId: string,
+    decision: "complete" | "reject"
+  ) {
+    setBusyRideId(rideId);
+    setError("");
+    setActionMessage("");
+    try {
+      const response = await fetch("/api/admin/rides", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rideId,
+          decision,
+          notes: resolutionNotesByRide[rideId] ?? "",
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) {
+        throw new Error(
+          result.error?.message ?? "Completion request could not be resolved."
+        );
+      }
+      setActionMessage(
+        decision === "complete"
+          ? `Ride ${rideId} marked completed by administrator.`
+          : `Completion request for ride ${rideId} rejected.`
+      );
+      setReloadTick((prev) => prev + 1);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Completion request could not be resolved."
+      );
+    } finally {
+      setBusyRideId(null);
+    }
+  }
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -128,6 +182,11 @@ export default function AdminRidesPage() {
       {error && (
         <p role="alert" className="mb-4 rounded-lg bg-red-50 p-4 text-sm text-red-700">
           {error}
+        </p>
+      )}
+      {actionMessage && (
+        <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-4 text-sm text-emerald-800">
+          {actionMessage}
         </p>
       )}
       <section aria-label="Ride records" className="space-y-4">
@@ -208,6 +267,58 @@ export default function AdminRidesPage() {
                   </dd>
                 </div>
               </dl>
+              {ride.completionRequest &&
+                (ride.completionRequest.status === "pending" ||
+                  ride.completionRequest.status === "disputed") && (
+                  <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs">
+                    <p className="font-bold text-amber-900">
+                      Completion{" "}
+                      {ride.completionRequest.status === "disputed"
+                        ? "Dispute"
+                        : "Request"}{" "}
+                      ({ride.completionRequest.status})
+                    </p>
+                    {ride.completionRequest.dispute_reason && (
+                      <p className="mt-1 text-amber-800">
+                        Reason: {ride.completionRequest.dispute_reason}
+                      </p>
+                    )}
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <input
+                        type="text"
+                        value={resolutionNotesByRide[ride.id] ?? ""}
+                        onChange={(e) =>
+                          setResolutionNotesByRide((prev) => ({
+                            ...prev,
+                            [ride.id]: e.target.value,
+                          }))
+                        }
+                        placeholder="Resolution notes (optional)"
+                        className="min-w-[200px] flex-1 rounded-lg border border-amber-300 bg-white px-3 py-1.5 text-xs outline-none focus:border-[#1B554B]"
+                      />
+                      <button
+                        type="button"
+                        disabled={busyRideId === ride.id}
+                        onClick={() =>
+                          void handleResolveCompletion(ride.id, "complete")
+                        }
+                        className="rounded-lg bg-[#1B554B] px-3 py-1.5 font-bold text-white hover:bg-[#123F37] disabled:opacity-50"
+                      >
+                        Approve & Complete
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyRideId === ride.id}
+                        onClick={() =>
+                          void handleResolveCompletion(ride.id, "reject")
+                        }
+                        className="rounded-lg border border-red-200 bg-white px-3 py-1.5 font-bold text-red-700 hover:bg-red-50 disabled:opacity-50"
+                      >
+                        Reject Request
+                      </button>
+                    </div>
+                  </div>
+                )}
             </article>
           ))
         )}

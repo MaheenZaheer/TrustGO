@@ -1,7 +1,7 @@
 import { requireDriver } from "@/lib/api/driver";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
 import { requireUuid } from "@/lib/api/validation";
-import type { AssignedPassengerDetails } from "@/lib/rides";
+import { sanitizePhoneForDisplay, type AssignedPassengerDetails } from "@/lib/rides";
 
 export async function GET(request: Request) {
   try {
@@ -24,10 +24,16 @@ export async function GET(request: Request) {
       );
     }
 
-    const passenger =
+    const rawPassenger =
       Array.isArray(data) && data.length > 0
         ? (data[0] as AssignedPassengerDetails)
         : null;
+    const passenger = rawPassenger
+      ? {
+          ...rawPassenger,
+          phone: sanitizePhoneForDisplay(rawPassenger.phone),
+        }
+      : null;
     return apiSuccess({ passenger });
   } catch (error) {
     return apiErrorResponse(error, "GET /api/driver/rides/passenger");

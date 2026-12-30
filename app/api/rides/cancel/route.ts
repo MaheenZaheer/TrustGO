@@ -77,7 +77,7 @@ export async function POST(request: Request) {
     if (data.driver_id) {
       const { error: notifError } = await supabase
         .schema("public")
-        .from("notifications")
+        .from("user_notifications")
         .insert({
           user_id: data.driver_id,
           ride_id: data.id,

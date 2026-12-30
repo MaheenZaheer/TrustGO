@@ -13,7 +13,9 @@ export async function GET(request: Request) {
       driverProfileResult,
       approvedApplicationResult,
       pendingResult,
-      assignedResult,
+      acceptedAssignedResult,
+      ongoingAssignedResult,
+      recentAssignedResult,
       earningsResult,
       rejectionsResult,
     ] = await Promise.all([
@@ -42,6 +44,18 @@ export async function GET(request: Request) {
         .from("rides")
         .select("*")
         .eq("driver_id", user.id)
+        .eq("status", "accepted")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("rides")
+        .select("*")
+        .eq("driver_id", user.id)
+        .eq("status", "ongoing")
+        .order("created_at", { ascending: false }),
+      supabase
+        .from("rides")
+        .select("*")
+        .eq("driver_id", user.id)
         .order("created_at", { ascending: false })
         .limit(100),
       supabase.rpc("get_driver_earnings_summary"),
@@ -55,7 +69,9 @@ export async function GET(request: Request) {
       driverProfileResult.error ||
       approvedApplicationResult.error ||
       pendingResult.error ||
-      assignedResult.error ||
+      acceptedAssignedResult.error ||
+      ongoingAssignedResult.error ||
+      recentAssignedResult.error ||
       earningsResult.error ||
       rejectionsResult.error
     ) {
@@ -67,7 +83,9 @@ export async function GET(request: Request) {
           driverProfile: driverProfileResult.error,
           approvedApplication: approvedApplicationResult.error,
           pending: pendingResult.error,
-          assigned: assignedResult.error,
+          acceptedAssigned: acceptedAssignedResult.error,
+          ongoingAssigned: ongoingAssignedResult.error,
+          recentAssigned: recentAssignedResult.error,
           earnings: earningsResult.error,
           rejections: rejectionsResult.error,
         }
@@ -155,9 +173,18 @@ export async function GET(request: Request) {
       pendingRides = checked.filter((ride): ride is RideRecord => ride !== null);
     }
 
+    const assignedById = new Map(
+      [
+        ...(acceptedAssignedResult.data ?? []),
+        ...(ongoingAssignedResult.data ?? []),
+        ...(recentAssignedResult.data ?? []),
+      ]
+        .map((ride) => [ride.id, ride] as const)
+    );
+
     return apiSuccess({
       pendingRides,
-      myRides: (assignedResult.data ?? []) as RideRecord[],
+      myRides: [...assignedById.values()] as RideRecord[],
       earnings,
     });
   } catch (error) {

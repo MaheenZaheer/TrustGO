@@ -451,7 +451,7 @@ export async function POST(request: Request) {
     if (peerUserId) {
       await serviceClient
         .schema("public")
-        .from("notifications")
+        .from("user_notifications")
         .insert({
           user_id: peerUserId,
           ride_id: rideId,

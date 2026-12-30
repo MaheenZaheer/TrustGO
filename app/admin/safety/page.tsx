@@ -8,13 +8,13 @@ import { createClient } from "@/lib/supabase/client";
 
 type SosIncident = {
   id: string;
-  ride_id: string;
+  ride_id: string | null;
   triggered_by: string;
   trigger_role: string;
   triggeredByName: string;
   triggeredByPhone: string;
-  latitude: number;
-  longitude: number;
+  latitude: number | null;
+  longitude: number | null;
   notes: string;
   status: "active" | "acknowledged" | "resolved";
   resolution_notes: string | null;
@@ -51,10 +51,10 @@ type FraudReport = {
 };
 
 const ALERT_TYPE_LABELS: Record<string, string> = {
-  ride_sos: "Ride SOS",
+  sos: "Ride SOS",
   ride_pin_failed: "Ride PIN failed",
   route_deviation: "Route deviation",
-  unexpected_stop: "Unexpected stop",
+  unusual_stop: "Unusual stop",
   identity_fraud_report: "Identity fraud report",
 };
 
@@ -487,11 +487,16 @@ export default function AdminSafetyPage() {
                     {incident.triggeredByPhone ? ` · ${incident.triggeredByPhone}` : ""}
                   </h3>
                   <p className="mt-1 font-mono text-xs text-[#687A75]">
-                    Ride: {incident.ride_id}
+                    Ride: {incident.ride_id ?? "No linked ride"}
                   </p>
                   <p className="mt-1 text-xs text-[#52645F]">
-                    Coordinates: {incident.latitude.toFixed(5)},{" "}
-                    {incident.longitude.toFixed(5)} ·{" "}
+                    Coordinates: {(() => {
+                      const latitude = incident.latitude;
+                      const longitude = incident.longitude;
+                      return latitude === null || longitude === null
+                        ? "Unavailable"
+                        : `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`;
+                    })()}{" "}
                     {new Date(incident.created_at).toLocaleString()}
                   </p>
                   {incident.notes && (

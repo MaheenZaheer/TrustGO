@@ -52,7 +52,7 @@ export async function POST(request: Request) {
       if (!adminLookupError && administrators && administrators.length > 0) {
         const { error: notificationError } = await serviceClient
           .schema("public")
-          .from("notifications")
+          .from("user_notifications")
           .insert(
             administrators.map(({ id }) => ({
               user_id: id,

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LivePhotoVerificationCard } from "@/components/LivePhotoVerificationCard";
+import { FareNegotiationPanel } from "@/components/FareNegotiationPanel";
 import { formatSafetyAlertDetails } from "@/lib/live-photo-verification";
 import { readApiResponse } from "@/lib/api/client";
 import { PortalIcon } from "@/components/portal-ui";
@@ -26,6 +27,7 @@ import {
   getStatusBadgeClasses,
   getStatusLabel,
   isActiveRideStatus,
+  sanitizePhoneForDisplay,
   type AssignedDriverDetails,
   type AssignedDriverLocation,
   type MapLocation,
@@ -221,6 +223,7 @@ export default function PassengerPage() {
     "female" | "male" | "either"
   >("either");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("cash");
+  const [customProposedFare, setCustomProposedFare] = useState("");
 
   const [routeCoordinates, setRouteCoordinates] = useState<[number, number][]>(
     []
@@ -258,6 +261,8 @@ export default function PassengerPage() {
   const [sharingRide, setSharingRide] = useState(false);
   const [revokingShare, setRevokingShare] = useState(false);
   const [sosBusy, setSosBusy] = useState(false);
+  const [completionBusy, setCompletionBusy] = useState(false);
+  const [completionMessage, setCompletionMessage] = useState("");
   const [sosNotes, setSosNotes] = useState("");
   const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
   const [safetyAlerts, setSafetyAlerts] = useState<
@@ -663,6 +668,7 @@ export default function PassengerPage() {
   // Initialize authenticated passenger session and verify persisted role before calling passenger-only APIs
   useEffect(() => {
     let active = true;
+    let currentSessionUserId: string | null = null;
 
     async function initialise() {
       setAccountLoading(true);
@@ -676,6 +682,7 @@ export default function PassengerPage() {
           return;
         }
 
+        currentSessionUserId = data.user.id;
         setUserEmail(data.user.email ?? "");
 
         const meResponse = await fetch("/api/auth/me", { cache: "no-store" });
@@ -745,6 +752,10 @@ export default function PassengerPage() {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       if (!session?.user) {
         router.replace("/login");
+        return;
+      }
+      if (currentSessionUserId && session.user.id !== currentSessionUserId) {
+        window.location.reload();
       }
     });
 
@@ -878,7 +889,7 @@ export default function PassengerPage() {
         {
           event: "INSERT",
           schema: "public",
-          table: "notifications",
+          table: "user_notifications",
           filter: `user_id=eq.${userId}`,
         },
         () => {
@@ -1256,6 +1267,7 @@ export default function PassengerPage() {
     setBooking(true);
 
     try {
+      const parsedProposedFare = Number(customProposedFare);
       const response = await fetch("/api/rides/book", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1265,6 +1277,11 @@ export default function PassengerPage() {
           rideCategory: selectedCategory.rideCategory,
           driverGenderPreference: effectiveDriverGenderPreference,
           paymentMethod,
+          ...(customProposedFare.trim() &&
+          Number.isFinite(parsedProposedFare) &&
+          parsedProposedFare > 0
+            ? { proposedFare: parsedProposedFare }
+            : {}),
         }),
       });
 
@@ -1404,27 +1421,46 @@ export default function PassengerPage() {
   }
 
   async function handleTriggerSos() {
-    if (!activeRide) return;
     setError("");
     setSosConfirmedMessage("");
     setSosBusy(true);
     try {
-      const lat = currentLocation?.lat ?? activeRide.pickup_latitude;
-      const lng = currentLocation?.lng ?? activeRide.pickup_longitude;
-      const response = await fetch("/api/safety/sos", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          rideId: activeRide.id,
-          lat,
-          lng,
-          notes: sosNotes,
-        }),
-      });
-      const result = await readApiResponse<{
-        confirmed: boolean;
-        notificationDelivered: boolean;
-      }>(response);
+      const sendSos = async (rideIdToSend?: string) => {
+        const response = await fetch("/api/safety/sos", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(rideIdToSend ? { rideId: rideIdToSend } : {}),
+            ...(currentLocation
+              ? { lat: currentLocation.lat, lng: currentLocation.lng }
+              : {}),
+            notes: sosNotes,
+          }),
+        });
+        return {
+          response,
+          result: await readApiResponse<{
+            confirmed: boolean;
+            notificationDelivered: boolean;
+          }>(response),
+        };
+      };
+
+      let result: { confirmed: boolean; notificationDelivered: boolean };
+      try {
+        ({ result } = await sendSos(activeRide?.id));
+      } catch (firstErr) {
+        if (
+          activeRide?.id &&
+          firstErr instanceof Error &&
+          firstErr.message.toLowerCase().includes("not found")
+        ) {
+          ({ result } = await sendSos(undefined));
+        } else {
+          throw firstErr;
+        }
+      }
+
       if (result.confirmed) {
         setSosConfirmedMessage(
           result.notificationDelivered
@@ -1441,6 +1477,59 @@ export default function PassengerPage() {
       );
     } finally {
       setSosBusy(false);
+    }
+  }
+
+  async function handleConfirmRideCompletion() {
+    if (!activeRide?.id) return;
+    setCompletionBusy(true);
+    setCompletionMessage("");
+    try {
+      const response = await fetch("/api/rides/completion-confirmation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rideId: activeRide.id }),
+      });
+      await readApiResponse<{ completion: unknown }>(response);
+      setCompletionMessage("Arrival confirmed. This ride is now complete.");
+      await loadPassengerRides();
+      await loadNotifications();
+    } catch (err) {
+      setCompletionMessage(
+        err instanceof Error
+          ? err.message
+          : "There is no pending arrival request for this ride."
+      );
+    } finally {
+      setCompletionBusy(false);
+    }
+  }
+
+  async function handleDisputeRideCompletion() {
+    if (!activeRide?.id) return;
+    setCompletionBusy(true);
+    setCompletionMessage("");
+    try {
+      const response = await fetch("/api/rides/completion-dispute", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          rideId: activeRide.id,
+          reason: "Passenger disputed arrival completion request.",
+        }),
+      });
+      await readApiResponse<{ dispute: unknown }>(response);
+      setCompletionMessage("Arrival dispute submitted for TrustGO administrator review.");
+      await loadPassengerRides();
+      await loadNotifications();
+    } catch (err) {
+      setCompletionMessage(
+        err instanceof Error
+          ? err.message
+          : "There is no pending arrival request to dispute."
+      );
+    } finally {
+      setCompletionBusy(false);
     }
   }
 
@@ -1640,7 +1729,7 @@ export default function PassengerPage() {
 
   return (
     <div className="min-h-screen bg-[#F7FAF9] text-[#010202] md:flex">
-      <aside className="tg-mobile-nav tg-passenger-sidebar fixed inset-x-0 bottom-0 z-40 shrink-0 border-t border-[#E2EAEC] bg-white/95 p-2 shadow-[0_-8px_30px_rgba(1,2,2,0.08)] backdrop-blur md:sticky md:top-0 md:h-screen md:w-64 md:border-r md:border-t-0 md:border-white/10 md:bg-[#123F37] md:p-5 md:shadow-xl md:flex md:flex-col md:text-white">
+      <aside className="tg-mobile-nav tg-passenger-sidebar fixed inset-x-0 bottom-0 z-40 shrink-0 border-t border-slate-200 bg-white/95 p-2 shadow-[0_-8px_30px_rgba(15,23,42,0.08)] backdrop-blur md:sticky md:top-0 md:flex md:h-screen md:w-64 md:flex-col md:border-r md:border-t-0 md:border-white/10 md:bg-[#0B1220] md:p-5 md:text-white md:shadow-xl">
         <div className="hidden md:block">
           <Link href="/" className="text-2xl font-extrabold tracking-tight md:text-white">
             Trust<span className="text-[#1B554B] md:text-[#24B491]">GO</span>
@@ -1745,6 +1834,22 @@ export default function PassengerPage() {
             {message}
           </div>
         )}
+
+        <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wider text-red-700">Emergency SOS</p>
+            <p className="mt-1 text-xs text-red-800">Available with or without an active ride. Location is included when available.</p>
+            {sosConfirmedMessage && <p role="status" className="mt-1 text-xs font-semibold text-red-800">{sosConfirmedMessage}</p>}
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleTriggerSos()}
+            disabled={sosBusy}
+            className="rounded-xl bg-red-600 px-4 py-2 text-xs font-extrabold text-white hover:bg-red-700 disabled:opacity-50"
+          >
+            {sosBusy ? "Sending SOS..." : "Send SOS"}
+          </button>
+        </section>
 
         {/* Active Ride Live Tracker */}
         {activeRide && (
@@ -1858,11 +1963,11 @@ export default function PassengerPage() {
                           ? ` (${activeDriver.gender})`
                           : ""}
                       </p>
-                      {activeDriver.phone && (
-                        <p className="text-xs text-[#52645F]">
-                          Phone: {activeDriver.phone}
-                        </p>
-                      )}
+                      <p className="text-xs text-[#52645F]">
+                        Phone:{" "}
+                        {sanitizePhoneForDisplay(activeDriver.phone) ??
+                          "Unavailable"}
+                      </p>
                       <p className="text-xs text-[#52645F]">
                         Vehicle:{" "}
                         {[
@@ -1872,7 +1977,7 @@ export default function PassengerPage() {
                           activeDriver.model,
                         ]
                           .filter(Boolean)
-                          .join(" • ") || "Verified TrustGO vehicle"}
+                          .join(" • ") || "Vehicle details unavailable"}
                         {activeDriver.registration_number
                           ? ` (${activeDriver.registration_number})`
                           : ""}
@@ -1896,6 +2001,21 @@ export default function PassengerPage() {
               </div>
             </div>
 
+            {/* Two-Way Fare Negotiation */}
+            {(activeRide.status === "pending" ||
+              activeRide.status === "accepted") && (
+              <FareNegotiationPanel
+                rideId={activeRide.id}
+                role="passenger"
+                estimatedFare={activeRide.estimated_fare}
+                finalFare={activeRide.final_fare}
+                agreedFare={activeRide.agreed_fare}
+                fareLockedAt={activeRide.fare_locked_at}
+                rideStatus={activeRide.status}
+                onFareUpdated={() => void loadPassengerRides()}
+              />
+            )}
+
             {/* Live Photo Identity Verification (renders when either participant is female) */}
             {activeRide.status === "accepted" && activeRide.driver_id && (
               <div className="mt-4">
@@ -1907,6 +2027,38 @@ export default function PassengerPage() {
                     void loadNotifications();
                   }}
                 />
+              </div>
+            )}
+
+            {activeRide.status === "ongoing" && (
+              <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                <p className="text-sm font-bold text-emerald-900">Ride arrival confirmation</p>
+                <p className="mt-1 text-xs text-emerald-800">
+                  Confirm only after your driver has reached the destination and requested completion.
+                </p>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmRideCompletion()}
+                    disabled={completionBusy}
+                    className="rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    {completionBusy ? "Confirming..." : "Confirm arrival"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDisputeRideCompletion()}
+                    disabled={completionBusy}
+                    className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100 disabled:opacity-50"
+                  >
+                    Dispute arrival
+                  </button>
+                </div>
+                {completionMessage && (
+                  <p role="status" className="mt-2 text-xs font-semibold text-emerald-900">
+                    {completionMessage}
+                  </p>
+                )}
               </div>
             )}
 
@@ -2426,13 +2578,36 @@ export default function PassengerPage() {
 
                     <div className="border-t border-[#E2EAEC] pt-2 flex items-center justify-between">
                       <span className="font-bold text-[#010202]">
-                        Final Fare
+                        Suggested Fare
                       </span>
                       <span className="text-xl font-extrabold text-[#1B554B]">
                         {distanceKm === null
                           ? "Select a destination"
                           : formatCurrencyPkr(fareBreakdown.finalFare)}
                       </span>
+                    </div>
+
+                    <div className="border-t border-[#E2EAEC] pt-2.5">
+                      <label
+                        htmlFor="custom-proposed-fare"
+                        className="block text-xs font-semibold text-[#1B554B]"
+                      >
+                        Propose custom fare (optional, PKR)
+                      </label>
+                      <input
+                        id="custom-proposed-fare"
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={customProposedFare}
+                        onChange={(e) => setCustomProposedFare(e.target.value)}
+                        placeholder={
+                          distanceKm !== null
+                            ? `Suggested: ${fareBreakdown.finalFare}`
+                            : "Enter your offer in PKR"
+                        }
+                        className="mt-1.5 w-full rounded-xl border border-[#D7E3E5] bg-white px-3 py-2 text-xs outline-none focus:border-[#1B554B]"
+                      />
                     </div>
                   </div>
 
