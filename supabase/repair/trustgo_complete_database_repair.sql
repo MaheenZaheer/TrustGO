@@ -101,28 +101,36 @@ INSERT INTO public.users (
   id, email, full_name, phone, role, gender, is_active, created_at, updated_at
 )
 SELECT
-  auth_user.id,
-  COALESCE(auth_user.email, ''),
-  COALESCE(
-    NULLIF(btrim(auth_user.raw_user_meta_data ->> 'full_name'), ''),
-    split_part(COALESCE(auth_user.email, ''), '@', 1)
-  ),
-  CASE
-    WHEN COALESCE(auth_user.raw_user_meta_data ->> 'phone', '') LIKE '%@%' THEN ''
-    ELSE COALESCE(auth_user.raw_user_meta_data ->> 'phone', '')
-  END,
-  CASE
-    WHEN auth_user.raw_app_meta_data ->> 'role' IN ('admin', 'driver')
-      THEN auth_user.raw_app_meta_data ->> 'role'
-    ELSE 'passenger'
-  END,
-  NULLIF(auth_user.raw_user_meta_data ->> 'gender', ''),
-  true,
-  now(),
-  now()
+  profile.id, profile.email, profile.full_name, profile.phone,
+  profile.role, profile.gender, profile.is_active,
+  profile.created_at, profile.updated_at
 FROM auth.users AS auth_user
+CROSS JOIN LATERAL jsonb_populate_record(
+  NULL::public.users,
+  jsonb_build_object(
+    'id', auth_user.id,
+    'email', COALESCE(auth_user.email, ''),
+    'full_name', COALESCE(
+      NULLIF(btrim(auth_user.raw_user_meta_data ->> 'full_name'), ''),
+      split_part(COALESCE(auth_user.email, ''), '@', 1)
+    ),
+    'phone', CASE
+      WHEN COALESCE(auth_user.raw_user_meta_data ->> 'phone', '') LIKE '%@%' THEN ''
+      ELSE COALESCE(auth_user.raw_user_meta_data ->> 'phone', '')
+    END,
+    'role', CASE
+      WHEN auth_user.raw_app_meta_data ->> 'role' IN ('admin', 'driver')
+        THEN auth_user.raw_app_meta_data ->> 'role'
+      ELSE 'passenger'
+    END,
+    'gender', NULLIF(auth_user.raw_user_meta_data ->> 'gender', ''),
+    'is_active', true,
+    'created_at', now(),
+    'updated_at', now()
+  )
+) AS profile
 WHERE NOT EXISTS (
-  SELECT 1 FROM public.users AS profile WHERE profile.id = auth_user.id
+  SELECT 1 FROM public.users AS existing WHERE existing.id = auth_user.id
 )
 ON CONFLICT (id) DO NOTHING;
 
@@ -355,9 +363,24 @@ BEGIN
 
   IF EXISTS (
     SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'sos_incidents' AND column_name = 'user_id'
+  ) THEN
+    EXECUTE 'UPDATE public.sos_incidents SET reporter_id = user_id WHERE reporter_id IS NULL AND user_id IS NOT NULL';
+    EXECUTE 'ALTER TABLE public.sos_incidents ALTER COLUMN user_id DROP NOT NULL';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'sos_incidents' AND column_name = 'notes'
   ) THEN
     EXECUTE 'UPDATE public.sos_incidents SET message = notes WHERE message IS NULL AND notes IS NOT NULL';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'sos_incidents' AND column_name = 'details'
+  ) THEN
+    EXECUTE 'UPDATE public.sos_incidents SET message = details::text WHERE message IS NULL AND details IS NOT NULL';
   END IF;
 END;
 $$;
@@ -461,6 +484,12 @@ CREATE TABLE IF NOT EXISTS public.safety_alerts (
   acknowledged_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Repair legacy safety_alerts schemas without losing existing rows
+ALTER TABLE public.safety_alerts
+  ADD COLUMN IF NOT EXISTS title text NOT NULL DEFAULT 'Safety Alert',
+  ADD COLUMN IF NOT EXISTS message text,
+  ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
 
 ALTER TABLE public.safety_alerts ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.safety_alerts FROM PUBLIC, anon;
