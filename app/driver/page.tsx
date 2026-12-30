@@ -163,9 +163,22 @@ export default function DriverDashboardPage() {
     isUnusualStop: boolean;
     stoppedMinutes: number;
   } | null>(null);
-  const [sosBusy, setSosBusy] = useState(false);
-  const [sosNotes, setSosNotes] = useState("");
-  const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
+  /*
+   * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+   * TRUSTGO EMERGENCY SOS FEATURE.
+   *
+   * The SOS database integration currently has a schema mismatch:
+   * PGRST204 — missing column 'message' on 'sos_incidents'.
+   *
+   * Do not enable this dashboard functionality until the complete
+   * SOS database schema, API and administrator delivery workflow
+   * have been verified end-to-end.
+   *
+   * Restore after backend integration testing.
+   */
+  // const [sosBusy, setSosBusy] = useState(false);
+  // const [sosNotes, setSosNotes] = useState("");
+  // const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
   const [notifications, setNotifications] = useState<
     Array<{
       id: string;
@@ -1008,6 +1021,20 @@ export default function DriverDashboardPage() {
     }
   }
 
+  /*
+   * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+   * TRUSTGO EMERGENCY SOS FEATURE.
+   *
+   * The SOS database integration currently has a schema mismatch:
+   * PGRST204 — missing column 'message' on 'sos_incidents'.
+   *
+   * Do not enable this dashboard functionality until the complete
+   * SOS database schema, API and administrator delivery workflow
+   * have been verified end-to-end.
+   *
+   * Restore after backend integration testing.
+   */
+  /*
   async function handleDriverSos() {
     setError("");
     setSosConfirmedMessage("");
@@ -1062,6 +1089,7 @@ export default function DriverDashboardPage() {
       setSosBusy(false);
     }
   }
+  */
 
   async function handleDisputeCompletion(rideId: string) {
     setBusyRideId(rideId);
@@ -1304,6 +1332,20 @@ export default function DriverDashboardPage() {
           </div>
         )}
 
+        {/*
+         * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+         * TRUSTGO EMERGENCY SOS FEATURE.
+         *
+         * The SOS database integration currently has a schema mismatch:
+         * PGRST204 — missing column 'message' on 'sos_incidents'.
+         *
+         * Do not enable this dashboard functionality until the complete
+         * SOS database schema, API and administrator delivery workflow
+         * have been verified end-to-end.
+         *
+         * Restore after backend integration testing.
+         */}
+        {/*
         <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-red-700">Emergency SOS</p>
@@ -1319,6 +1361,7 @@ export default function DriverDashboardPage() {
             {sosBusy ? "Sending SOS..." : "Send SOS"}
           </button>
         </section>
+        */}
 
         {verificationLoaded &&
           (!vehicle?.is_verified ||
@@ -1400,7 +1443,7 @@ export default function DriverDashboardPage() {
           </div>
           <div className="rounded-2xl border border-[#E2EAEC] bg-white p-4 shadow-sm">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#52645F]">
-              Women Driver eligibility
+              Gender verification
             </p>
             <p className="mt-1 font-bold">
               {profile.gender_verified
@@ -1626,6 +1669,20 @@ export default function DriverDashboardPage() {
                       </div>
                     )}
 
+                  {/*
+                   * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+                   * TRUSTGO EMERGENCY SOS FEATURE.
+                   *
+                   * The SOS database integration currently has a schema mismatch:
+                   * PGRST204 — missing column 'message' on 'sos_incidents'.
+                   *
+                   * Do not enable this dashboard functionality until the complete
+                   * SOS database schema, API and administrator delivery workflow
+                   * have been verified end-to-end.
+                   *
+                   * Restore after backend integration testing.
+                   */}
+                  {/*
                   <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/70 p-3">
                     <p className="text-[11px] font-bold uppercase tracking-wider text-red-700">
                       Driver Emergency SOS
@@ -1653,6 +1710,7 @@ export default function DriverDashboardPage() {
                       </p>
                     )}
                   </div>
+                  */}
                 </div>
               </div>
             </div>
@@ -1672,9 +1730,9 @@ export default function DriverDashboardPage() {
           </section>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
-          {/* Incoming Pending Requests */}
-          <section id="ride-requests" className="scroll-mt-20 rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm">
+        <div className="min-w-0 space-y-6">
+          {/* Incoming Pending Requests — full width for comfortable reading & negotiation */}
+          <section id="ride-requests" className="scroll-mt-20 min-w-0 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
             <div className="mb-4 flex items-center justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold">
@@ -1799,11 +1857,11 @@ export default function DriverDashboardPage() {
             )}
           </section>
 
-          {/* Driver Vehicle & Gender Setup + Recent Assigned Rides */}
-          <section id="driver-profile" className="scroll-mt-20 space-y-6">
+          {/* Driver Vehicle & Gender Setup + Recent Assigned Rides — spacious 2-column row */}
+          <section id="driver-profile" className="scroll-mt-20 grid min-w-0 gap-6 lg:grid-cols-2 lg:items-start">
             <form
               onSubmit={handleSaveDriverSetup}
-              className="rounded-2xl border border-[#E2EAEC] bg-white p-5 shadow-sm"
+              className="min-w-0 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm"
             >
               <h2 className="text-lg font-bold">Driver & Vehicle Profile</h2>
               <p className="mt-1 text-xs text-[#52645F]">
@@ -1835,7 +1893,7 @@ export default function DriverDashboardPage() {
                     <option value="male">Male</option>
                   </select>
                   <p className="mt-1 text-[11px] text-[#52645F]">
-                    Women Driver eligibility stays disabled until an administrator verifies this information.
+                    Female-driver preference matching stays disabled until an administrator verifies this information.
                   </p>
                 </div>
                 {genderInput === "female" && (

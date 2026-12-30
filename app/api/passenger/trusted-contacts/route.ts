@@ -118,6 +118,80 @@ export async function POST(request: Request) {
   }
 }
 
+export async function PATCH(request: Request) {
+  try {
+    const { supabase, user } = await requirePassenger(request);
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      throw new ApiError("INVALID_REQUEST", "Invalid request body.", 400);
+    }
+    if (!isRecord(body)) {
+      throw new ApiError("INVALID_REQUEST", "Valid contact details are required.", 400);
+    }
+
+    const contactId = requireUuid(body.id, "contact ID");
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const phone = typeof body.phone === "string" ? body.phone.trim() : "";
+    const relationship =
+      typeof body.relationship === "string" ? body.relationship.trim() : "";
+
+    if (name.length < 1 || name.length > 120) {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        "Contact name must be between 1 and 120 characters.",
+        400
+      );
+    }
+    if (phone.length < 5 || phone.length > 30) {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        "Enter a valid phone number (5 to 30 characters).",
+        400
+      );
+    }
+    if (relationship.length > 60) {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        "Relationship must be 60 characters or fewer.",
+        400
+      );
+    }
+
+    const { data, error } = await supabase
+      .schema("public")
+      .from("trusted_contacts")
+      .update({
+        full_name: name,
+        phone,
+        relationship,
+      })
+      .eq("id", contactId)
+      .eq("user_id", user.id)
+      .select("id, full_name, phone, relationship, created_at")
+      .maybeSingle();
+
+    if (error) {
+      throw new ApiError(
+        "INTERNAL_ERROR",
+        "Trusted contact could not be updated.",
+        500,
+        error
+      );
+    }
+    if (!data) {
+      throw new ApiError("INVALID_REQUEST", "Trusted contact not found.", 404);
+    }
+
+    return apiPrivateSuccess({
+      contact: mapTrustedContact(data as TrustedContactRow),
+    });
+  } catch (error) {
+    return apiErrorResponse(error, "PATCH /api/passenger/trusted-contacts");
+  }
+}
+
 export async function DELETE(request: Request) {
   try {
     const { supabase, user } = await requirePassenger(request);

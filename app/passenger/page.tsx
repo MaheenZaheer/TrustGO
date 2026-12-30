@@ -260,11 +260,24 @@ export default function PassengerPage() {
   const [shareExpiresAt, setShareExpiresAt] = useState("");
   const [sharingRide, setSharingRide] = useState(false);
   const [revokingShare, setRevokingShare] = useState(false);
-  const [sosBusy, setSosBusy] = useState(false);
+  /*
+   * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+   * TRUSTGO EMERGENCY SOS FEATURE.
+   *
+   * The SOS database integration currently has a schema mismatch:
+   * PGRST204 — missing column 'message' on 'sos_incidents'.
+   *
+   * Do not enable this dashboard functionality until the complete
+   * SOS database schema, API and administrator delivery workflow
+   * have been verified end-to-end.
+   *
+   * Restore after backend integration testing.
+   */
+  // const [sosBusy, setSosBusy] = useState(false);
   const [completionBusy, setCompletionBusy] = useState(false);
   const [completionMessage, setCompletionMessage] = useState("");
-  const [sosNotes, setSosNotes] = useState("");
-  const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
+  // const [sosNotes, setSosNotes] = useState("");
+  // const [sosConfirmedMessage, setSosConfirmedMessage] = useState("");
   const [safetyAlerts, setSafetyAlerts] = useState<
     Array<{
       id: string;
@@ -524,14 +537,11 @@ export default function PassengerPage() {
   const effectiveDriverGenderPreference = useMemo<
     "female" | "male" | "either"
   >(() => {
-    if (selectedCategory?.rideCategory.toLowerCase() === "women driver") {
-      return "female";
-    }
     if (passengerGender !== "female") {
       return "male";
     }
     return driverGenderPreference;
-  }, [selectedCategory, passengerGender, driverGenderPreference]);
+  }, [passengerGender, driverGenderPreference]);
 
   // Fetch nearby available drivers within configurable radius from Supabase RPC
   const loadNearbyDrivers = useCallback(
@@ -911,7 +921,7 @@ export default function PassengerPage() {
         setShareRideId("");
         setShareExpiresAt("");
         setSafetyAlerts([]);
-        setSosConfirmedMessage("");
+        // setSosConfirmedMessage(""); (SOS temporarily disabled for university evaluation)
       }, 0);
       return () => window.clearTimeout(clearTimer);
     }
@@ -1367,9 +1377,6 @@ export default function PassengerPage() {
       setPassengerGender(nextGender);
       if (nextGender !== "female") {
         setDriverGenderPreference("male");
-        if (selectedCategory?.rideCategory.toLowerCase() === "women driver") {
-          setSelectedCategoryName("Standard");
-        }
       } else {
         setDriverGenderPreference("either");
       }
@@ -1420,6 +1427,20 @@ export default function PassengerPage() {
     }
   }
 
+  /*
+   * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+   * TRUSTGO EMERGENCY SOS FEATURE.
+   *
+   * The SOS database integration currently has a schema mismatch:
+   * PGRST204 — missing column 'message' on 'sos_incidents'.
+   *
+   * Do not enable this dashboard functionality until the complete
+   * SOS database schema, API and administrator delivery workflow
+   * have been verified end-to-end.
+   *
+   * Restore after backend integration testing.
+   */
+  /*
   async function handleTriggerSos() {
     setError("");
     setSosConfirmedMessage("");
@@ -1479,6 +1500,7 @@ export default function PassengerPage() {
       setSosBusy(false);
     }
   }
+  */
 
   async function handleConfirmRideCompletion() {
     if (!activeRide?.id) return;
@@ -1835,6 +1857,20 @@ export default function PassengerPage() {
           </div>
         )}
 
+        {/*
+         * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+         * TRUSTGO EMERGENCY SOS FEATURE.
+         *
+         * The SOS database integration currently has a schema mismatch:
+         * PGRST204 — missing column 'message' on 'sos_incidents'.
+         *
+         * Do not enable this dashboard functionality until the complete
+         * SOS database schema, API and administrator delivery workflow
+         * have been verified end-to-end.
+         *
+         * Restore after backend integration testing.
+         */}
+        {/*
         <section className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-red-700">Emergency SOS</p>
@@ -1850,6 +1886,7 @@ export default function PassengerPage() {
             {sosBusy ? "Sending SOS..." : "Send SOS"}
           </button>
         </section>
+        */}
 
         {/* Active Ride Live Tracker */}
         {activeRide && (
@@ -2062,7 +2099,7 @@ export default function PassengerPage() {
               </div>
             )}
 
-            {/* Active Ride Safety Toolkit: Ride PIN, Live Sharing, SOS, & Alerts */}
+            {/* Active Ride Safety Toolkit: Ride PIN, Live Sharing, & Alerts (SOS temporarily disabled) */}
             <div id="safety-center" className="mt-4 scroll-mt-6 grid gap-4 rounded-xl border border-[#E2EAEC] bg-[#F7FAF9] p-4 md:grid-cols-2">
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#cde5dc] bg-white p-3">
@@ -2144,6 +2181,20 @@ export default function PassengerPage() {
                 </div>
               </div>
 
+              {/*
+               * TEMPORARILY DISABLED FOR UNIVERSITY EVALUATION.
+               * TRUSTGO EMERGENCY SOS FEATURE.
+               *
+               * The SOS database integration currently has a schema mismatch:
+               * PGRST204 — missing column 'message' on 'sos_incidents'.
+               *
+               * Do not enable this dashboard functionality until the complete
+               * SOS database schema, API and administrator delivery workflow
+               * have been verified end-to-end.
+               *
+               * Restore after backend integration testing.
+               */}
+              {/*
               <div className="space-y-2.5 rounded-xl border border-red-200 bg-red-50/70 p-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold uppercase tracking-wider text-red-700">
@@ -2176,6 +2227,7 @@ export default function PassengerPage() {
                   </p>
                 )}
               </div>
+              */}
 
               {safetyAlerts.length > 0 && (
                 <div className="space-y-1.5 md:col-span-2">
@@ -2388,10 +2440,7 @@ export default function PassengerPage() {
                   const preview = calculateFareBreakdown(option, distanceKm);
                   const isSelected =
                     selectedCategory?.rideCategory === option.rideCategory;
-                  const isWomenCategory =
-                    option.rideCategory.toLowerCase() === "women driver";
-                  const categoryDisabled =
-                    isWomenCategory && passengerGender !== "female";
+                  const categoryDisabled = false;
 
                   return (
                     <button
@@ -2477,12 +2526,7 @@ export default function PassengerPage() {
                   <p className="mb-2 text-xs font-bold uppercase tracking-wider text-[#1B554B]">
                     Driver gender preference
                   </p>
-                  {selectedCategory?.rideCategory.toLowerCase() ===
-                  "women driver" ? (
-                    <p className="text-xs font-medium text-[#1B554B]">
-                      Female driver (verified) — required for Women Driver rides.
-                    </p>
-                  ) : passengerGender === "female" ? (
+                  {passengerGender === "female" ? (
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
@@ -2507,7 +2551,7 @@ export default function PassengerPage() {
                     </div>
                   ) : !passengerGender ? (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">
-                      Select Female or Male above to save your profile and enable Female / Either driver options or Women Driver rides.
+                      Select Female or Male above to save your profile and enable Female / Either driver preferences.
                     </p>
                   ) : (
                     <p className="text-xs font-medium text-[#52645F]">
@@ -2779,12 +2823,12 @@ export default function PassengerPage() {
                   </p>
                 ) : nearbyDrivers.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[#CDEFE5] bg-[#F7FAF9] p-4 text-xs leading-5 text-[#52645F]">
-                    {selectedCategory?.rideCategory === "Women Driver"
+                    {effectiveDriverGenderPreference === "female"
                       ? "No verified female drivers with a recent GPS update are available within "
                       : "No online drivers with a recent GPS update were found within "}
                     <span className="font-semibold">{searchRadiusKm} km</span>.
                     You can increase the search radius or submit a ride request;
-                    only an eligible driver can accept a Women Driver booking.
+                    matching follows your selected vehicle category and driver gender preference.
                   </div>
                 ) : (
                   <div className="grid gap-2.5 sm:grid-cols-2">

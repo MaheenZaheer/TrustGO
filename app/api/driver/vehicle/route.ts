@@ -1,6 +1,7 @@
 import { requireDriver } from "@/lib/api/driver";
 import { apiErrorResponse, ApiError, apiSuccess } from "@/lib/api/response";
 import { isRecord, requireUuid } from "@/lib/api/validation";
+import { evaluatePremiumEligibility } from "@/lib/driver-eligibility";
 
 const VEHICLE_TYPES = ["Standard", "Premium", "SUV"] as const;
 
@@ -41,6 +42,37 @@ export async function PUT(request: Request) {
       throw new ApiError("INVALID_REQUEST", "Select a supported vehicle category.", 400);
     }
 
+    const modelYearRaw =
+      body.modelYear === undefined || body.modelYear === null || body.modelYear === ""
+        ? null
+        : Number(body.modelYear);
+    const hasAc = typeof body.hasAc === "boolean" ? body.hasAc : null;
+    const acWorking = typeof body.acWorking === "boolean" ? body.acWorking : null;
+    const condition =
+      typeof body.condition === "string" ? body.condition.trim().toLowerCase() : null;
+
+    const premiumEligibility =
+      modelYearRaw !== null || hasAc !== null || acWorking !== null || condition !== null
+        ? evaluatePremiumEligibility({
+            modelYear: modelYearRaw,
+            hasAc,
+            acWorking,
+            condition,
+          })
+        : null;
+
+    if (
+      canonicalVehicleType === "Premium" &&
+      premiumEligibility &&
+      !premiumEligibility.eligible
+    ) {
+      throw new ApiError(
+        "INVALID_REQUEST",
+        `Vehicle does not qualify for Premium: ${premiumEligibility.reasons.join(" ")}`,
+        400
+      );
+    }
+
     const values = {
       vehicle_type: canonicalVehicleType,
       make: requireVehicleText(body.make, "vehicle make", 80),
@@ -74,7 +106,7 @@ export async function PUT(request: Request) {
       if (!data) {
         throw new ApiError("VEHICLE_NOT_FOUND", "Your vehicle could not be found.", 404);
       }
-      return apiSuccess({ vehicle: data });
+      return apiSuccess({ vehicle: data, premiumEligibility });
     }
 
     const { data: existing, error: existingError } = await supabase
@@ -113,7 +145,7 @@ export async function PUT(request: Request) {
       );
     }
 
-    return apiSuccess({ vehicle: data }, 201);
+    return apiSuccess({ vehicle: data, premiumEligibility }, 201);
   } catch (error) {
     return apiErrorResponse(error, "PUT /api/driver/vehicle");
   }
